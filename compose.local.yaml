@@ -1,0 +1,94 @@
+name: daily-briefing-local
+
+x-backend-build: &backend-build
+  context: .
+  target: backend
+
+x-database-environment: &database-environment
+  DATABASE_URL: postgresql://daily_briefing@postgres:5432/daily_briefing_local
+  PGPASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env.local}
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    command: ["postgres", "-c", "timezone=Asia/Taipei"]
+    environment:
+      POSTGRES_DB: daily_briefing_local
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env.local}
+      POSTGRES_USER: daily_briefing
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - daily_briefing_pgdata:/var/lib/postgresql
+
+  migrate:
+    build: *backend-build
+    command: ["node", "server/scripts/migrate.ts"]
+    environment: *database-environment
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+    ports:
+      - "127.0.0.1:${LOCAL_WEB_PORT:-5174}:8080"
+      - "127.0.0.1:${LOCAL_MCP_PORT:-8788}:8081"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  api:
+    build: *backend-build
+    command: ["node", "server/index.ts"]
+    network_mode: service:gateway
+    environment:
+      <<: *database-environment
+      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.local}
+    depends_on:
+      gateway:
+        condition: service_started
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - "process.exit((await fetch('http://127.0.0.1:3000/api/health')).ok ? 0 : 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  mcp:
+    build: *backend-build
+    command: ["node", "server/mcp/index.ts"]
+    network_mode: service:gateway
+    environment:
+      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.local}
+    depends_on:
+      gateway:
+        condition: service_started
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - "process.exit((await fetch('http://127.0.0.1:8787/mcp')).status === 405 ? 0 : 1)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  daily_briefing_pgdata:

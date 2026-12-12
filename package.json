@@ -1,0 +1,80 @@
+{
+  "name": "daily-briefing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^24.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "local:start": "node server/scripts/local-start.ts",
+    "api:dev": "node --env-file-if-exists=.env --watch server/index.ts",
+    "api:start": "node --env-file-if-exists=.env server/index.ts",
+    "mcp:dev": "node --env-file-if-exists=.env --watch server/mcp/index.ts",
+    "mcp:start": "node --env-file-if-exists=.env server/mcp/index.ts",
+    "db:up": "docker compose up -d --wait postgres",
+    "db:down": "docker compose down",
+    "db:migrate": "node --env-file-if-exists=.env server/scripts/migrate.ts",
+    "db:seed:test": "node --env-file-if-exists=.env server/scripts/seed-test.ts",
+    "build": "npm run typecheck && vite build",
+    "preview": "vite preview",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json",
+    "test": "vitest run",
+    "test:mcp": "vitest run server/mcp",
+    "test:e2e": "playwright test",
+    "docs:check": "markdownlint-cli2 README.md AGENTS.md \"docs/**/*.md\" && remark README.md AGENTS.md \"docs/**/*.md\" --frail --quiet"
+  },
+  "remarkConfig": {
+    "plugins": [
+      [
+        "remark-validate-links",
+        {
+          "repository": false,
+          "root": "."
+        }
+      ]
+    ]
+  },
+  "dependencies": {
+    "@fontsource-variable/lora": "^5.2.0",
+    "@fontsource-variable/noto-sans-tc": "^5.2.0",
+    "@fontsource-variable/noto-serif-tc": "^5.2.0",
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0",
+    "kokoro-js": "^1.2.1",
+    "lucide-react": "^0.553.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438",
+    "pg": "^8.23.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.9.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@playwright/test": "^1.56.1",
+    "@testcontainers/postgresql": "^12.2.2",
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.0",
+    "@testing-library/user-event": "^14.6.1",
+    "@types/node": "^24.10.1",
+    "@types/pg": "^8.23.1",
+    "@types/react": "^19.2.2",
+    "@types/react-dom": "^19.2.2",
+    "@vitejs/plugin-react": "^5.1.1",
+    "eslint": "^9.39.1",
+    "eslint-plugin-react-hooks": "^7.0.1",
+    "jsdom": "^27.2.0",
+    "markdownlint-cli2": "^0.19.0",
+    "remark-cli": "^12.0.0",
+    "remark-validate-links": "^13.0.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.46.4",
+    "vite": "^7.2.2",
+    "vitest": "^4.0.8"
+  }
+}

@@ -1,0 +1,26 @@
+services:
+  api:
+    environment:
+      DAILY_BRIEFING_TUNNEL_HEALTH_PORT: "8082"
+  tunnel:
+    image: ghcr.io/openai/tunnel-client:v0.0.22
+    network_mode: service:gateway
+    depends_on:
+      mcp:
+        condition: service_healthy
+    environment:
+      CONTROL_PLANE_TUNNEL_ID: ${LOCAL_TUNNEL_ID:?Set LOCAL_TUNNEL_ID in .env.local}
+      MCP_SERVER_URL: http://127.0.0.1:8787/mcp
+      HEALTH_LISTEN_ADDR: 127.0.0.1:8082
+    command: ["--control-plane.api-key=file:/run/secrets/tunnel_runtime_key"]
+    secrets:
+      - tunnel_runtime_key
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+secrets:
+  tunnel_runtime_key:
+    file: ${LOCAL_TUNNEL_RUNTIME_KEY_FILE:?Set LOCAL_TUNNEL_RUNTIME_KEY_FILE in .env.local}

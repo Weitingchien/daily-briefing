@@ -1,0 +1,63 @@
+{
+  "date": "2026-11-27",
+  "title": "每日興趣摘要",
+  "intro": "本期整理一篇研究與兩則科技新聞。",
+  "highlights": [
+    {
+      "kind": "research",
+      "id": "example-research",
+      "title": "研究摘要範例",
+      "summary": "以固定格式保存研究重點。"
+    },
+    {
+      "kind": "news",
+      "id": "example-ai-news",
+      "title": "AI 新聞範例",
+      "summary": "記錄 AI 產品與產業更新。"
+    },
+    {
+      "kind": "news",
+      "id": "example-engineering-news",
+      "title": "軟體工程新聞範例",
+      "summary": "記錄開發工具與工程實務更新。"
+    }
+  ],
+  "research": [
+    {
+      "id": "example-research",
+      "title": "研究摘要範例",
+      "originalTitle": "Example Research Briefing",
+      "source": "Example Research Source",
+      "publishedOn": "2026-11-26",
+      "url": "https://example.com/research",
+      "category": "預印本",
+      "summary": "這是一份符合寫入契約的研究摘要。",
+      "problem": "簡短摘要往往省略背景痛點，讓讀者難以判斷研究動機。",
+      "method": "在研究卡片結構中加入解決問題與提出方法兩個獨立欄位。",
+      "finding": "結構化資料可在寫入前完整驗證。",
+      "limitation": "此資料只供本機手動驗證。"
+    }
+  ],
+  "news": [
+    {
+      "id": "example-ai-news",
+      "title": "AI 新聞範例",
+      "source": "Example News",
+      "publishedOn": "2026-11-26",
+      "url": "https://example.com/ai-news",
+      "category": "AI",
+      "summary": "這是一則符合寫入契約的 AI 新聞。",
+      "impact": "示範前端所需的影響說明欄位。"
+    },
+    {
+      "id": "example-engineering-news",
+      "title": "軟體工程新聞範例",
+      "source": "Example Engineering News",
+      "publishedOn": "2026-11-26",
+      "url": "https://example.com/engineering-news",
+      "category": "軟體工程",
+      "summary": "這是一則符合寫入契約的工程新聞。",
+      "impact": "示範同一期可包含多則新聞。"
+    }
+  ]
+}
