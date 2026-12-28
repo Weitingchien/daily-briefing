@@ -93,6 +93,30 @@ unset INGEST_TOKEN
 
 若希望由雲端 ChatGPT Scheduled Task 寫入本機，需額外設定 OpenAI Secure MCP Tunnel 轉發至本機 MCP，完整步驟見 [Daily Briefing 啟用指南](docs/getting-started.md#建立-secure-mcp-tunnel)。
 
+## Windows 桌面應用程式（Tauri v2，背景常駐）
+
+本專案內建位於 [src-tauri](src-tauri) 的 **Tauri v2（Rust）Windows 桌面版**，可產出 `.exe`（NSIS）與 `.msi` 安裝檔供本機或其他 Windows 電腦使用：
+
+- **免終端機、背景常駐**：啟動後自動檢查並喚醒 Docker Desktop、啟動 PostgreSQL 18、套用 migration、啟動本機 API／靜態前端（`http://127.0.0.1:3000`）與 MCP（`http://127.0.0.1:8787/mcp`）。按視窗右上角 `X` 會縮到右下角系統匣繼續在背景執行；點系統匣「完全退出」才會停止背景服務，並支援開機自動背景啟動。
+- **其他電腦免裝 Node.js／WSL**：建置時會透過 [scripts/prepare-desktop.ts](scripts/prepare-desktop.ts) 打包後端腳本並下載經官方 SHA-256 驗證的可攜式 Node 24（sidecar）。新電腦安裝後只需已安裝 Docker Desktop，首次啟動會在 `%APPDATA%\DailyBriefing\.env` 自動以作業系統密碼學安全亂數生成獨立資料庫密碼與 `BRIEFING_INGEST_TOKEN`（安裝檔內不含任何憑證）。
+- **既有開發資料無縫銜接**：若在本機專案目錄下啟動（或將既有 `.env` 放至 `%APPDATA%\DailyBriefing\.env`），會直接沿用既有的 PostgreSQL 資料與所有收藏筆記。
+
+### 建置 Windows 桌面安裝檔
+
+需先在 Windows 安裝 Rust 工具鏈（MSVC）與 Tauri v2 CLI：
+
+```powershell
+cargo install tauri-cli --version "^2" --locked
+```
+
+在 Windows PowerShell 執行一鍵建置（自動處理前端建置、後端打包、Node 24 sidecar 下載與驗證、Tauri 封裝）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-desktop.ps1
+```
+
+產出的安裝檔位於 `src-tauri/target/release/bundle/`（未購買商業程式碼簽章憑證時，其他電腦首次執行安裝檔會看到 Windows SmartScreen 提醒，點「其他資訊 → 仍要執行」即可）。
+
 ## 其他啟動方式
 
 - **純 Docker Compose（不需在本機裝 Node.js，適合另一台電腦）**：建立 `.env.local`（填入 `LOCAL_POSTGRES_PASSWORD` 與 `LOCAL_BRIEFING_INGEST_TOKEN`）後執行：
@@ -129,11 +153,13 @@ npm run test:e2e
 | `npm run lint` / `npm run typecheck` | 執行 ESLint 與 TypeScript 型別檢查 |
 | `npm run test` / `npm run test:mcp` | 執行全套 Vitest（含 Postgres 整合測試）或免 Docker 的 MCP 測試 |
 | `npm run build` / `npm run test:e2e` | 建立前端正式產物並執行 Playwright 端對端測試 |
+| `npm run desktop:prepare` | 打包桌面版後端資源並下載驗證可攜式 Node 24 sidecar |
 | `npm run docs:check` | 檢查 Markdown 格式與本機相對連結 |
 
 ## 進階文件導覽
 
 - [技術參考（API 契約、錯誤碼、MCP 規格、Migration 001–012 與安全邊界）](docs/reference.md)
+- [Windows 桌面應用程式指南（Tauri v2 架構、打包流程、憑證原則與排錯）](docs/desktop-app.md)
 - [Daily Briefing 啟用指南（純 Docker Compose 與 Secure MCP Tunnel 教學）](docs/getting-started.md)
 - [端到端運作流程與流程圖](docs/architecture/daily-briefing-flow.md)
 - [開發與代理協作規範](AGENTS.md)

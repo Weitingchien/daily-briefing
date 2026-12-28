@@ -18,6 +18,7 @@
     "db:migrate": "node --env-file-if-exists=.env server/scripts/migrate.ts",
     "db:seed:test": "node --env-file-if-exists=.env server/scripts/seed-test.ts",
     "build": "npm run typecheck && vite build",
+    "desktop:prepare": "node scripts/prepare-desktop.ts",
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json",

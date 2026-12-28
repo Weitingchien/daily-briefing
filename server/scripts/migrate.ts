@@ -8,8 +8,10 @@ async function main(): Promise<void> {
     queryTimeoutMillis: 60_000,
   })
 
+  const migrationsDir = process.env.MIGRATIONS_DIR?.trim() || undefined
+
   try {
-    const applied = await runMigrations(pool)
+    const applied = await runMigrations(pool, migrationsDir)
     console.log(applied.length === 0
       ? 'Database is already up to date.'
       : `Applied migrations: ${applied.join(', ')}`)

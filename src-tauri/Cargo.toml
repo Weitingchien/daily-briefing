@@ -1,0 +1,47 @@
+[package]
+name = "daily-briefing-desktop"
+version = "0.1.0"
+description = "Daily Briefing 個人每日研究與科技簡報桌面應用程式"
+edition = "2024"
+
+# 將核心程式抽成函式庫以配合 Tauri v2 標準結構，並方便單元測試直接引用
+[lib]
+name = "daily_briefing_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+# Tauri v2 編譯期工具：讀取 tauri.conf.json、圖示與權限設定
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# 作業系統密碼學安全亂數產生器：新電腦首次啟動時生成獨立 DB 密碼與 Ingest Token
+getrandom = "0.2"
+# JSON 序列化與反序列化（供啟動進度狀態回傳給啟動畫面）
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Tauri v2 核心框架：啟用系統匣圖示與 PNG 圖示解碼功能
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+# 官方開機自啟外掛：支援系統匣勾選「開機自動背景啟動」
+tauri-plugin-autostart = "2"
+# 官方安全開啟器外掛：以系統預設瀏覽器開啟本機網址或 Docker 下載頁
+tauri-plugin-opener = "2"
+# 官方單一實例外掛：防止重複開啟多個背景服務造成 Port 衝突
+tauri-plugin-single-instance = "2"
+# 輕量同步 HTTP 用戶端：用來輪詢本機 API 與 MCP 的健康狀態
+ureq = "2"
+
+# Windows 專屬系統 API：隱藏背景子行程黑視窗，並用 Job Object 防止殘留殭屍行程
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+# Release 建置最佳化：縮小安裝檔體積並移除除錯符號
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

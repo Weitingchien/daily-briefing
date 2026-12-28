@@ -4,6 +4,7 @@ import {
   buildAgyTranslationArgs,
   buildTranslationPrompt,
   createResearchQuoteTranslator,
+  resolveAgyInvocation,
   resolveTranslationEffort,
 } from './research-translate.ts'
 
@@ -132,5 +133,37 @@ describe('research-translate', () => {
       }),
     })
     expect((await badOutput(samplePaper, { quote: 'Hello world.' })).kind).toBe('failed')
+  })
+
+  it('prefers native Windows agy binary and falls back to wsl.exe when absent', () => {
+    const nativeWin = resolveAgyInvocation(undefined, { PATH: 'C:\\tools' }, {
+      platform: 'win32',
+      fileExists: (candidate) => candidate === 'C:\\tools\\agy.exe',
+      resolveWslBinary: () => '/home/user/.local/bin/agy',
+    })
+    expect(nativeWin).toEqual({
+      command: 'C:\\tools\\agy.exe',
+      prefixArgs: [],
+    })
+
+    const wslFallback = resolveAgyInvocation(undefined, { PATH: 'C:\\tools', USERPROFILE: 'C:\\Users\\demo' }, {
+      platform: 'win32',
+      fileExists: () => false,
+      resolveWslBinary: () => '/home/demo/.local/bin/agy',
+    })
+    expect(wslFallback).toEqual({
+      command: 'wsl.exe',
+      prefixArgs: ['--cd', '/tmp', '--', '/home/demo/.local/bin/agy'],
+    })
+
+    const missingBoth = resolveAgyInvocation(undefined, { PATH: '', USERPROFILE: 'C:\\Users\\demo' }, {
+      platform: 'win32',
+      fileExists: () => false,
+      resolveWslBinary: () => null,
+    })
+    expect(missingBoth).toEqual({
+      command: 'agy',
+      prefixArgs: [],
+    })
   })
 })

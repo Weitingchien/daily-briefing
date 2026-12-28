@@ -78,11 +78,14 @@ import { createResearchSpeechSynthesizer } from './research-speech.ts'
 import type { ResearchSpeechSynthesizer } from './research-speech.ts'
 import { createResearchQuoteTranslator } from './research-translate.ts'
 import type { ResearchQuoteTranslator } from './research-translate.ts'
+import { createStaticFileHandler } from './static-files.ts'
+import type { StaticFileHandler } from './static-files.ts'
 import type { TunnelHealthStatus } from './tunnel-health.ts'
 
 interface ApiDependencies {
   database: Database
   ingestToken: string
+  staticDistDir?: string
   checkTunnelHealth?: () => Promise<TunnelHealthStatus>
   fetchPdf?: typeof fetch
   translateResearchQuote?: ResearchQuoteTranslator
@@ -1559,6 +1562,7 @@ async function handleRequest(
   synthesizeSpeech: ResearchSpeechSynthesizer,
   answerQuestion: ResearchQuestionAnswerer,
   listQaModels: ResearchQaModelCatalog,
+  staticFileHandler?: StaticFileHandler,
 ): Promise<void> {
   const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
   const researchPdfMatch = /^\/api\/briefings\/([^/]+)\/research\/([^/]+)\/pdf$/.exec(pathname)
@@ -1786,6 +1790,12 @@ async function handleRequest(
     return
   }
 
+  if (staticFileHandler && !pathname.startsWith('/api/') && pathname !== '/api') {
+    request.resume()
+    await staticFileHandler(request, response, pathname)
+    return
+  }
+
   request.resume()
   sendJson(response, 404, errors.routeNotFound)
 }
@@ -1801,6 +1811,9 @@ export function createRequestHandler(dependencies: ApiDependencies): RequestList
     ?? createResearchQaModelCatalog()
   const answerQuestion = dependencies.answerResearchQuestion
     ?? createResearchQuestionAnswerer({ listModels: listQaModels })
+  const staticFileHandler = dependencies.staticDistDir
+    ? createStaticFileHandler(dependencies.staticDistDir)
+    : undefined
 
   return (request, response) => {
     void handleRequest(
@@ -1813,6 +1826,7 @@ export function createRequestHandler(dependencies: ApiDependencies): RequestList
       synthesizeSpeech,
       answerQuestion,
       listQaModels,
+      staticFileHandler,
     ).catch((error: unknown) => {
       dependencies.reportError?.(error)
 
