@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, CalendarDays,
@@ -12,6 +12,8 @@ import type { StoredEdition as Edition, Highlight, NewsItem, ResearchItem } from
 import { deleteArticle, getEditionByDate, getLatestEdition, listEditions } from './briefing-api'
 import { isEditionDate } from '../shared/edition'
 import { conferenceVenues, isConferenceVenue } from '../shared/conferences'
+import { LiveSyncContext } from './live-sync-context'
+import { useBriefingLiveSync } from './useBriefingLiveSync'
 import { useBriefingResource } from './useBriefingResource'
 import { ReadingHistoryPage } from './ReadingHistoryPage'
 import { getResearchReadingList, setResearchFavorite } from './research-reader-api'
@@ -313,7 +315,8 @@ function TopicRow({ date, kind, item, summary, category }: {
 
 function HomePage() {
   const { revision } = useContext(ArticleChanges)
-  const { resource, retry } = useBriefingResource(getLatestEdition, revision)
+  const { briefingRefresh } = useContext(LiveSyncContext)
+  const { resource, retry } = useBriefingResource(getLatestEdition, revision, briefingRefresh)
 
   if (resource.status === 'loading') return <LoadingPage />
   if (resource.status === 'error') return <ErrorPage retry={retry} />
@@ -364,7 +367,8 @@ function PageIntro({ icon, title, description }: { icon: ReactNode; title: strin
 
 function CollectionPage({ kind }: { kind: 'research' | 'news' }) {
   const { revision } = useContext(ArticleChanges)
-  const { resource, retry } = useBriefingResource(listEditions, revision)
+  const { briefingRefresh } = useContext(LiveSyncContext)
+  const { resource, retry } = useBriefingResource(listEditions, revision, briefingRefresh)
 
   if (resource.status === 'loading') return <LoadingPage />
   if (resource.status === 'error') return <ErrorPage retry={retry} />
@@ -670,7 +674,9 @@ function NewsCard({ item, date }: { item: NewsItem; date: string }) {
 }
 
 function ArchivePage() {
-  const { resource, retry } = useBriefingResource(listEditions)
+  const { revision } = useContext(ArticleChanges)
+  const { briefingRefresh } = useContext(LiveSyncContext)
+  const { resource, retry } = useBriefingResource(listEditions, revision, briefingRefresh)
 
   if (resource.status === 'loading') return <LoadingPage />
   if (resource.status === 'error') return <ErrorPage retry={retry} />
@@ -719,7 +725,8 @@ function LoadedEditionPage({ date }: { date: string }) {
     [date],
   )
   const { revision } = useContext(ArticleChanges)
-  const { resource, retry } = useBriefingResource(loader, revision)
+  const { briefingRefresh } = useContext(LiveSyncContext)
+  const { resource, retry } = useBriefingResource(loader, revision, briefingRefresh)
 
   if (resource.status === 'loading') return <LoadingPage />
   if (resource.status === 'error') return <ErrorPage retry={retry} />
@@ -794,30 +801,55 @@ function MissingPage() {
 
 export function App() {
   const [change, setChange] = useState({ revision: 0, title: '' })
+  const [liveSync, setLiveSync] = useState({ briefingRefresh: 0, runsRefresh: 0, wakeRefresh: 0 })
+
   function onDeleted(title: string) {
     setChange((previous) => ({ revision: previous.revision + 1, title }))
   }
+
+  const handleBriefingChanged = useCallback(() => {
+    setLiveSync((previous) => ({ ...previous, briefingRefresh: previous.briefingRefresh + 1 }))
+  }, [])
+
+  const handleRunsChanged = useCallback(() => {
+    setLiveSync((previous) => ({ ...previous, runsRefresh: previous.runsRefresh + 1 }))
+  }, [])
+
+  const handleWakeRefresh = useCallback(() => {
+    setLiveSync((previous) => ({ ...previous, wakeRefresh: previous.wakeRefresh + 1 }))
+  }, [])
+
+  useBriefingLiveSync({
+    onBriefingChanged: handleBriefingChanged,
+    onRunsChanged: handleRunsChanged,
+    onWakeRefresh: handleWakeRefresh,
+  })
+
+  const liveSyncValue = useMemo(() => liveSync, [liveSync])
+
   return (
-    <ArticleChanges.Provider value={{ revision: change.revision, onDeleted }}>
-      <a href="#main-content" className="skip-link">跳到主要內容 <ArrowDown size={15} aria-hidden="true" /></a>
-      <SiteHeader />
-      <ScrollToContent />
-      <main id="main-content" tabIndex={-1}>
-        <Routes>
-          <Route path="/" element={<HomePage />} />
-          <Route path="/research" element={<CollectionPage kind="research" />} />
-          <Route path="/research/:date/:id/read" element={<ResearchReaderPage />} />
-          <Route path="/reading" element={<ReadingHistoryPage />} />
-          <Route path="/news" element={<CollectionPage kind="news" />} />
-          <Route path="/archive" element={<ArchivePage />} />
-          <Route path="/archive/:date" element={<EditionPage />} />
-          <Route path="/status" element={<StatusPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="*" element={<MissingPage />} />
-        </Routes>
-      </main>
-      <span className="sr-only" aria-live="polite">{change.title && `已刪除「${change.title}」。`}</span>
-      <SiteFooter />
-    </ArticleChanges.Provider>
+    <LiveSyncContext.Provider value={liveSyncValue}>
+      <ArticleChanges.Provider value={{ revision: change.revision, onDeleted }}>
+        <a href="#main-content" className="skip-link">跳到主要內容 <ArrowDown size={15} aria-hidden="true" /></a>
+        <SiteHeader />
+        <ScrollToContent />
+        <main id="main-content" tabIndex={-1}>
+          <Routes>
+            <Route path="/" element={<HomePage />} />
+            <Route path="/research" element={<CollectionPage kind="research" />} />
+            <Route path="/research/:date/:id/read" element={<ResearchReaderPage />} />
+            <Route path="/reading" element={<ReadingHistoryPage />} />
+            <Route path="/news" element={<CollectionPage kind="news" />} />
+            <Route path="/archive" element={<ArchivePage />} />
+            <Route path="/archive/:date" element={<EditionPage />} />
+            <Route path="/status" element={<StatusPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="*" element={<MissingPage />} />
+          </Routes>
+        </main>
+        <span className="sr-only" aria-live="polite">{change.title && `已刪除「${change.title}」。`}</span>
+        <SiteFooter />
+      </ArticleChanges.Provider>
+    </LiveSyncContext.Provider>
   )
 }

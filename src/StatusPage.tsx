@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { Activity, AlertTriangle, ArrowRight, LoaderCircle, RefreshCw, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 
@@ -20,6 +20,7 @@ import {
   isBriefingRunTimedOut,
 } from './briefing-status-model'
 import type { RunVisualState } from './briefing-status-model'
+import { LiveSyncContext } from './live-sync-context'
 import { useBriefingResource } from './useBriefingResource'
 import type { BriefingResource } from './useBriefingResource'
 
@@ -212,10 +213,19 @@ function HistoryEntry({ run, now }: { run: BriefingRun; now: Date }) {
 }
 
 export function StatusPage() {
-  const { resource: runs, retry: refreshRuns } = useBriefingResource(loadRuns)
-  const { resource: preferences, retry: refreshPreferences } = useBriefingResource(getBriefingPreferences)
-  const { resource: health, retry: refreshHealth } = useBriefingResource(loadHealth)
-  const { resource: tunnelHealth, retry: refreshTunnelHealth } = useBriefingResource(getTunnelHealth)
+  const { runsRefresh, wakeRefresh } = useContext(LiveSyncContext)
+  const { resource: runs, retry: refreshRuns } = useBriefingResource(loadRuns, 0, runsRefresh)
+  const { resource: preferences, retry: refreshPreferences } = useBriefingResource(
+    getBriefingPreferences,
+    0,
+    wakeRefresh,
+  )
+  const { resource: health, retry: refreshHealth } = useBriefingResource(loadHealth, 0, wakeRefresh)
+  const { resource: tunnelHealth, retry: refreshTunnelHealth } = useBriefingResource(
+    getTunnelHealth,
+    0,
+    wakeRefresh,
+  )
   const [clearState, setClearState] = useState<'idle' | 'pending' | 'cleared' | 'error'>('idle')
   const loading = [runs, preferences, health, tunnelHealth].some((resource) => resource.status === 'loading')
   const latestScheduledRun = runs.status === 'success'

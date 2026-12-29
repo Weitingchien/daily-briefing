@@ -45,6 +45,10 @@ test.beforeEach(async ({ page }) => {
     scheduleTimezone: 'Asia/Taipei',
   };
 
+  await page.route('**/api/events', async (route) => {
+    await route.fulfill({ status: 204 });
+  });
+
   await page.route('**/api/briefing-preferences', async (route) => {
     if (route.request().method() === 'PUT') {
       const submitted = route.request().postDataJSON() as BriefingPreferences;
@@ -732,6 +736,61 @@ test('refreshes database and tunnel health without leaving the status page', asy
   await expect.poll(() =>
     page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
   ).toBe(0);
+});
+
+test('automatically refreshes the home page on SSE publish and on window focus wakeup', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-12-29T00:00:00Z') });
+
+  let currentEdition = editions[1];
+  let releaseSse: () => void = () => {};
+  const sseReady = new Promise<void>((resolve) => {
+    releaseSse = resolve;
+  });
+  let sseCalls = 0;
+
+  await page.route('**/api/briefings/latest', async (route) => {
+    await route.fulfill({ json: currentEdition });
+  });
+
+  await page.route('**/api/events', async (route) => {
+    sseCalls += 1;
+    if (sseCalls === 1) {
+      await sseReady;
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream; charset=utf-8',
+        body: [
+          'retry: 60000',
+          'id: 1',
+          'event: briefing-update',
+          `data: ${JSON.stringify({ id: 1, type: 'briefing-published', date: editions[0].date })}`,
+          '',
+          '',
+        ].join('\n'),
+      });
+      return;
+    }
+    await route.fulfill({ status: 204 });
+  });
+
+  await page.goto('/');
+  await expect(page.getByText('2026 年 11 月 19 日・星期四')).toBeVisible();
+
+  // Broadcast SSE publish and verify the open page updates automatically without manual click
+  currentEdition = editions[0];
+  releaseSse();
+  await expect(page.getByText('2026 年 11 月 26 日・星期四')).toBeVisible();
+
+  // Advance clock past the 30s focus cooldown and simulate waking the window
+  currentEdition = {
+    ...editions[0],
+    date: '2026-12-29',
+  };
+  await page.clock.fastForward(35_000);
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event('focus'));
+  });
+  await expect(page.getByText('2026 年 12 月 29 日・星期二')).toBeVisible();
 });
 
 test.describe('mobile reading', () => {

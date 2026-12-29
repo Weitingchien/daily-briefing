@@ -14,8 +14,10 @@
 | `/research/:date/:id/read` | 站內論文 PDF 閱讀器（安全代理／本機上傳、單句與多句快選、翻譯、Kokoro 語音、全文問答、頁面註解、閱讀筆記與 Markdown／PDF 匯出） |
 | `/news` | 科技新聞摘要 |
 | `/archive`、`/archive/:date` | 歷史簡報列表與指定日期檢視 |
-| `/status` | 本機服務健康狀態與最近 3 天排程執行紀錄 |
+| `/status` | 本機服務健康狀態與最近 3 天排程執行紀錄（即時追蹤執行階段） |
 | `/settings` | 本機關鍵字、各頂會收錄上限與期望排程時間 |
+
+> **即時自動更新（SSE ＋ 視窗喚醒靜默刷新）**：無論在瀏覽器或 Windows 桌面版視窗中，只要每日排程發布新簡報、執行階段推進或刪除文章，後端會透過 `GET /api/events`（Server-Sent Events）即時推播通知，搭配從系統匣／背景切回視窗時的靜默重新整理（30 秒冷卻節流、不閃爍載入畫面），讓 `/`、`/research`、`/news`、`/archive`、`/archive/:date` 與 `/status` 自動呈現最新內容；站內 PDF 閱讀器（`/research/:date/:id/read`）則保持不被打斷。
 
 ## 快速啟動（`npm run local:start`）
 
