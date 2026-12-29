@@ -14,10 +14,13 @@ function reportError(error: unknown): void {
   console.error(`[api] ${formatErrorForLog(error)}`)
 }
 
+const staticDistDir = process.env.STATIC_DIST_DIR?.trim() || undefined
+
 const server = createServer(createRequestHandler({
   checkTunnelHealth: createTunnelHealthCheck(),
   database,
   ingestToken: config.briefingIngestToken,
+  staticDistDir,
   reportError,
 }))
 let shuttingDown = false

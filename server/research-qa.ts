@@ -23,7 +23,7 @@ import type {
 } from '../shared/research-qa.ts'
 import type { Database } from './database.ts'
 import { getPublishedEditionByDate } from './repository.ts'
-import { resolveAgyBinary } from './research-translate.ts'
+import { resolveAgyInvocation } from './research-translate.ts'
 import type { TranslateCommandResult, TranslateCommandRunner } from './research-translate.ts'
 
 export type ResearchQaAnswerResult =
@@ -193,7 +193,7 @@ export function createResearchQaModelCatalog(
       return cached.value
     }
 
-    const command = resolveAgyBinary(options.bin, env)
+    const invocation = resolveAgyInvocation(options.bin, env)
     const configuredEnvModel = options.model?.trim()
       || env.BRIEFING_QA_MODEL?.trim()
       || env.BRIEFING_TRANSLATE_MODEL?.trim()
@@ -203,7 +203,7 @@ export function createResearchQaModelCatalog(
 
     let models: ResearchQaModelOption[] = []
     try {
-      const result = await runner(command, ['models'], {
+      const result = await runner(invocation.command, [...invocation.prefixArgs, 'models'], {
         cwd: os.tmpdir(),
         timeoutMs,
       })
@@ -488,7 +488,7 @@ export function createResearchQuestionAnswerer(
   })
 
   return async (item, input) => {
-    const command = resolveAgyBinary(options.bin, env)
+    const invocation = resolveAgyInvocation(options.bin, env)
     const configuredDefaultModel = options.model?.trim()
       || env.BRIEFING_QA_MODEL?.trim()
       || env.BRIEFING_TRANSLATE_MODEL?.trim()
@@ -526,7 +526,7 @@ export function createResearchQuestionAnswerer(
       printTimeoutSeconds: Math.max(30, Math.floor(timeoutMs / 1000) - 5),
     })
 
-    const result = await runner(command, args, {
+    const result = await runner(invocation.command, [...invocation.prefixArgs, ...args], {
       cwd: os.tmpdir(),
       timeoutMs,
     })

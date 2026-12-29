@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -82,29 +82,101 @@ export function resolveTranslationEffort(rawEffort?: string): TranslationEffort 
   return 'low'
 }
 
+export interface AgyInvocation {
+  command: string
+  prefixArgs: string[]
+}
+
+export interface ResolveAgyInvocationOptions {
+  platform?: NodeJS.Platform
+  fileExists?: (filePath: string) => boolean
+  resolveWslBinary?: () => string | null
+}
+
+let cachedWslAgyPath: string | null | undefined
+
+function defaultDetectWslAgyBinary(): string | null {
+  if (cachedWslAgyPath !== undefined) return cachedWslAgyPath
+  try {
+    const probe = spawnSync(
+      'wsl.exe',
+      [
+        '-e',
+        'sh',
+        '-lc',
+        'command -v agy || ([ -x "$HOME/.local/bin/agy" ] && echo "$HOME/.local/bin/agy")',
+      ],
+      {
+        encoding: 'utf8',
+        timeout: 5_000,
+        windowsHide: true,
+      },
+    )
+    const candidate = probe.status === 0 ? (probe.stdout ?? '').trim().split(/\r?\n/)[0]?.trim() ?? '' : ''
+    cachedWslAgyPath = candidate.startsWith('/') ? candidate : null
+  } catch {
+    cachedWslAgyPath = null
+  }
+  return cachedWslAgyPath
+}
+
 function isExecutableFile(filePath: string): boolean {
   try {
-    accessSync(filePath, constants.X_OK)
+    accessSync(filePath, process.platform === 'win32' ? constants.F_OK : constants.X_OK)
     return true
   } catch {
     return false
   }
 }
 
-export function resolveAgyBinary(explicitBin?: string, env: NodeJS.ProcessEnv = process.env): string {
+export function resolveAgyInvocation(
+  explicitBin?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: ResolveAgyInvocationOptions = {},
+): AgyInvocation {
   const configured = explicitBin?.trim() || env.BRIEFING_TRANSLATE_BIN?.trim()
-  if (configured) return configured
+  if (configured) return { command: configured, prefixArgs: [] }
 
-  const pathEntries = (env.PATH ?? '').split(path.delimiter).filter(Boolean)
+  const platform = options.platform ?? process.platform
+  const fileExists = options.fileExists ?? isExecutableFile
+  const pathDelimiter = platform === 'win32' ? ';' : ':'
+  const pathJoin = platform === 'win32' ? path.win32.join : path.posix.join
+  const rawPath = env.PATH ?? env.Path ?? ''
+  const pathEntries = rawPath.split(pathDelimiter).filter(Boolean)
+  const candidateNames = platform === 'win32'
+    ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy']
+    : ['agy']
+
   for (const dir of pathEntries) {
-    const candidate = path.join(dir, 'agy')
-    if (isExecutableFile(candidate)) return candidate
+    for (const name of candidateNames) {
+      const candidate = pathJoin(dir, name)
+      if (fileExists(candidate)) return { command: candidate, prefixArgs: [] }
+    }
   }
 
-  const localBin = path.join(os.homedir(), '.local', 'bin', 'agy')
-  if (isExecutableFile(localBin)) return localBin
+  const homeDir = platform === 'win32'
+    ? (env.USERPROFILE?.trim() || os.homedir())
+    : (env.HOME?.trim() || os.homedir())
+  for (const name of candidateNames) {
+    const localBin = pathJoin(homeDir, '.local', 'bin', name)
+    if (fileExists(localBin)) return { command: localBin, prefixArgs: [] }
+  }
 
-  return 'agy'
+  if (platform === 'win32') {
+    const wslAgyPath = (options.resolveWslBinary ?? defaultDetectWslAgyBinary)()
+    if (wslAgyPath) {
+      return {
+        command: 'wsl.exe',
+        prefixArgs: ['--cd', '/tmp', '--', wslAgyPath],
+      }
+    }
+  }
+
+  return { command: 'agy', prefixArgs: [] }
+}
+
+export function resolveAgyBinary(explicitBin?: string, env: NodeJS.ProcessEnv = process.env): string {
+  return resolveAgyInvocation(explicitBin, env).command
 }
 
 export function buildTranslationPrompt(
@@ -301,7 +373,7 @@ export function createResearchQuoteTranslator(
   const now = options.now ?? (() => new Date())
 
   return async (item, request) => {
-    const command = resolveAgyBinary(options.bin, env)
+    const invocation = resolveAgyInvocation(options.bin, env)
     const effort = resolveTranslationEffort(options.effort ?? env.BRIEFING_TRANSLATE_EFFORT)
     const model = options.model?.trim() || env.BRIEFING_TRANSLATE_MODEL?.trim() || undefined
     const targetLanguage = request.targetLanguage?.trim() || 'zh-TW'
@@ -313,7 +385,7 @@ export function createResearchQuoteTranslator(
       printTimeoutSeconds: Math.max(15, Math.floor(timeoutMs / 1000) - 5),
     })
 
-    const result = await runner(command, args, {
+    const result = await runner(invocation.command, [...invocation.prefixArgs, ...args], {
       cwd: os.tmpdir(),
       timeoutMs,
     })
