@@ -13,9 +13,12 @@ import type { Pool as PoolType } from 'pg'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { createRequestHandler } from './app.ts'
+import { createBriefingEventHub } from './briefing-events.ts'
+import type { BriefingEventHub } from './briefing-events.ts'
 import { createDatabase } from './database.ts'
 import type { Database } from './database.ts'
 import type { Edition } from './edition.ts'
+import { parseBriefingUpdateEvent } from '../shared/briefing-events.ts'
 import type { BriefingPreferences } from '../shared/preferences.ts'
 import { runMigrations } from './migrations.ts'
 import type { ResearchQaModelCatalog, ResearchQuestionAnswerer } from './research-qa.ts'
@@ -52,6 +55,7 @@ let currentAnswerQuestion: ResearchQuestionAnswerer | undefined
 let currentListQaModels: ResearchQaModelCatalog | undefined
 
 interface ServerOptions {
+  eventHub?: BriefingEventHub
   fetchPdf?: typeof fetch
   translateResearchQuote?: ResearchQuoteTranslator
   synthesizeResearchSpeech?: ResearchSpeechSynthesizer
@@ -173,6 +177,7 @@ async function startServer(
 ): Promise<RunningServer> {
   const server = createServer(createRequestHandler({
     database,
+    eventHub: options.eventHub,
     fetchPdf: options.fetchPdf ?? ((input, init) => {
       if (!currentFetchPdf) throw new Error('Unexpected live PDF fetch in integration test.')
       return currentFetchPdf(input, init)
@@ -3060,6 +3065,112 @@ describe('Daily Briefing API with PostgreSQL', () => {
       }
     } finally {
       await stopServer(unavailableApi.server)
+    }
+  })
+
+  it('broadcasts SSE updates over GET /api/events when runs start, editions publish, and articles delete', async () => {
+    const eventHub = createBriefingEventHub({ heartbeatIntervalMs: 0 })
+    const liveApi = await startServer(createDatabase(pool!), { eventHub })
+    const controller = new AbortController()
+
+    try {
+      const streamResponse = await fetch(`${liveApi.baseUrl}/api/events`, {
+        signal: controller.signal,
+      })
+      expect(streamResponse.status).toBe(200)
+      expect(streamResponse.headers.get('content-type')).toBe('text/event-stream; charset=utf-8')
+
+      const reader = streamResponse.body!.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+
+      async function nextSseFrame(): Promise<string> {
+        while (!buffer.includes('\n\n')) {
+          const { done, value } = await reader.read()
+          if (done || !value) break
+          buffer += decoder.decode(value, { stream: true })
+        }
+        const boundary = buffer.indexOf('\n\n')
+        const frame = buffer.slice(0, boundary)
+        buffer = buffer.slice(boundary + 2)
+        return frame
+      }
+
+      const greeting = await nextSseFrame()
+      expect(greeting).toContain(': connected')
+
+      const startRunRes = await fetch(`${liveApi.baseUrl}${runCollectionPath}`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${testIngestToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          runId: '00000000-0000-4000-8000-0000000000e1',
+          targetEditionDate: '2027-02-02',
+          trigger: 'manual',
+        }),
+      })
+      expect(startRunRes.status).toBe(201)
+
+      const runStartedFrame = await nextSseFrame()
+      const runStartedData = runStartedFrame.split('\n').find((line) => line.startsWith('data: '))!
+      expect(parseBriefingUpdateEvent(runStartedData.slice('data: '.length))).toEqual({
+        id: 1,
+        type: 'briefing-run-updated',
+        date: '2027-02-02',
+      })
+
+      const edition = makeEdition({ date: '2027-02-02' })
+      const publishRes = await fetch(`${liveApi.baseUrl}/api/briefings`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${testIngestToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          edition,
+          runId: '00000000-0000-4000-8000-0000000000e1',
+        }),
+      })
+      expect(publishRes.status).toBe(201)
+
+      const publishedFrame = await nextSseFrame()
+      const publishedData = publishedFrame.split('\n').find((line) => line.startsWith('data: '))!
+      expect(parseBriefingUpdateEvent(publishedData.slice('data: '.length))).toEqual({
+        id: 2,
+        type: 'briefing-published',
+        date: '2027-02-02',
+      })
+
+      const runPublishedFrame = await nextSseFrame()
+      const runPublishedData = runPublishedFrame.split('\n').find((line) => line.startsWith('data: '))!
+      expect(parseBriefingUpdateEvent(runPublishedData.slice('data: '.length))).toEqual({
+        id: 3,
+        type: 'briefing-run-updated',
+        date: '2027-02-02',
+      })
+
+      const deleteRes = await fetch(`${liveApi.baseUrl}/api/briefings/2027-02-02/articles`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'news', id: 'test-news-one' }),
+      })
+      expect(deleteRes.status).toBe(204)
+
+      const deletedFrame = await nextSseFrame()
+      const deletedData = deletedFrame.split('\n').find((line) => line.startsWith('data: '))!
+      expect(parseBriefingUpdateEvent(deletedData.slice('data: '.length))).toEqual({
+        id: 4,
+        type: 'article-deleted',
+        date: '2027-02-02',
+      })
+
+      controller.abort()
+      await reader.cancel().catch(() => undefined)
+    } finally {
+      eventHub.closeAll()
+      await stopServer(liveApi.server)
     }
   })
 })

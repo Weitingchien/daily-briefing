@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `GET /api/health` | `200`，`{"status":"ok","database":"ok"}` | PostgreSQL 不可用時回 `503` |
 | `GET /api/tunnel-health` | `200`，`{"status":"ready"}` | 依本機檢查回 `200`，狀態為 `not_ready`、`unavailable` 或 `not_configured` |
+| `GET /api/events` | `200`，SSE（`text/event-stream`）長連線；於簡報發布、文章刪除或執行狀態變更時推送 `briefing-update` 事件並定時保活 | 非 `GET` 回 `405`；超過同時連線上限（32）或關閉中回 `503` |
 | `GET /api/briefings/latest` | `200`，直接回傳既有 `Edition` JSON | 沒有 published edition 時回 `404`；PostgreSQL 不可用時回 `503` |
 | `GET /api/briefings` | `200`，回傳依日期新到舊的完整 `Edition[]` | 沒有 published edition 時回 `[]`；PostgreSQL 不可用時回 `503` |
 | `GET /api/briefings/:date` | `200`，回傳指定 `YYYY-MM-DD` 的 `Edition` | 日期不存在或是 draft 時回 `404`；日期格式錯誤時回 `400` |
@@ -170,6 +171,22 @@ unset INGEST_TOKEN
 發布時帶入已建立的 UUID v4 `runId`，該紀錄的 `targetEditionDate` 須與 `edition.date` 一致。來源去重、簡報寫入與執行結案在同一筆 PostgreSQL 交易完成，任一步驟失敗時一併回滾。新建簡報時，執行紀錄的 `outcome` 為 `published`，已有完全相同的簡報時則為 `unchanged`。兩者的 `status` 都是 `published`，`stage` 都是 `publishing`。用同一個 `runId` 重送相同內容會回 `200`，保留首次的 `outcome` 和 `finishedAt`。成功回應仍直接回傳 `Edition`，可透過 `GET /api/briefing-runs/:runId` 查詢結案結果。
 
 從網站導覽列開啟「排程狀態」（`/status`）可查看本機設定的期望時間、今日排程回報、最近一次排程執行及最近 3 天（最多 20 筆）的排程或手動紀錄。執行紀錄依 `Asia/Taipei` 日曆日僅保留最近 3 天，超過 3 天的紀錄會在查詢或建立新紀錄時自動從 `briefing_runs` 刪除；也可點「最近執行紀錄」標題旁的「刪除全部紀錄」立即清空全部執行紀錄（兩者皆不影響已發布簡報與來源去重）。進行中的紀錄在最後回報（`stageUpdatedAt` 或 `startedAt`）起 15 分鐘內會以動態旋轉圖示呈現「等待回報」；超過 15 分鐘仍未結案時，改顯示靜態的「逾時未回報（可能已中斷）」。
+
+### 即時更新串流（SSE）與靜默重新整理
+
+`GET /api/events` 提供同源 Server-Sent Events（`Content-Type: text/event-stream; charset=utf-8`、`Cache-Control: no-cache, no-transform`、`X-Accel-Buffering: no`）。連線建立後伺服器會送出 `retry: 3000` 與 `: connected`，並在有活躍連線時每 25 秒送出 `: ping` 保活；最多同時允許 32 條連線，超過時回傳 `503 EVENT_STREAM_UNAVAILABLE`，伺服器關閉時會主動結束所有串流以避免阻塞 graceful shutdown。
+
+當以下寫入成功時，API 會透過 `event: briefing-update` 廣播帶有遞增 `id` 的 JSON 事件（`{"id": number, "type": ..., "date"?: "YYYY-MM-DD"}`）：
+
+- `briefing-published`：`POST /api/briefings` 新增一期簡報成功（`201`）。
+- `article-deleted`：`DELETE /api/briefings/:date/articles` 刪除文章成功（`204`）。
+- `briefing-run-updated`：建立、推進階段、結案或清空執行紀錄成功。
+
+前端結合 SSE 即時推播與視窗喚醒靜默更新（監聽 `visibilitychange` 與 `window.focus`，內建 30 秒節流冷卻時間），以 Stale-While-Revalidate 模式自動刷新 `/`、`/research`、`/news`、`/archive`、`/archive/:date` 與 `/status`：
+
+- 背景重新抓取時不閃爍載入畫面；若靜默重新整理暫時遇到網路或 `503` 錯誤，會保留畫面上既有的資料。
+- 站內 PDF 論文閱讀器（`/research/:date/:id/read`）刻意不套用自動重整，避免干擾閱讀位置、螢光筆標註與筆記編輯。
+- 使用 Docker Compose 的 [Nginx 反向代理](../docker/nginx.conf) 已對 `location = /api/events` 關閉 `proxy_buffering` 與快取，確保事件即時送達前端。
 
 ## 本機 MCP 伺服器與排程流程
 

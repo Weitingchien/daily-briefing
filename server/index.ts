@@ -1,6 +1,7 @@
 import { createServer } from 'node:http'
 
 import { createRequestHandler } from './app.ts'
+import { createBriefingEventHub } from './briefing-events.ts'
 import { readApiConfig } from './config.ts'
 import { createDatabase, createPool } from './database.ts'
 import { formatErrorForLog } from './logging.ts'
@@ -15,10 +16,12 @@ function reportError(error: unknown): void {
 }
 
 const staticDistDir = process.env.STATIC_DIST_DIR?.trim() || undefined
+const eventHub = createBriefingEventHub()
 
 const server = createServer(createRequestHandler({
   checkTunnelHealth: createTunnelHealthCheck(),
   database,
+  eventHub,
   ingestToken: config.briefingIngestToken,
   staticDistDir,
   reportError,
@@ -40,6 +43,7 @@ async function shutdown(signal: NodeJS.Signals): Promise<void> {
   if (shuttingDown) return
   shuttingDown = true
   console.log(`Received ${signal}; shutting down.`)
+  eventHub.closeAll()
 
   try {
     await new Promise<void>((resolve, reject) => {

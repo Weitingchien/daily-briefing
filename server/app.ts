@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http'
 import { TextDecoder } from 'node:util'
 
+import { createBriefingEventHub } from './briefing-events.ts'
+import type { BriefingEventHub } from './briefing-events.ts'
 import {
   clearBriefingRuns,
   completeBriefingRun,
@@ -85,6 +87,7 @@ import type { TunnelHealthStatus } from './tunnel-health.ts'
 interface ApiDependencies {
   database: Database
   ingestToken: string
+  eventHub?: BriefingEventHub
   staticDistDir?: string
   checkTunnelHealth?: () => Promise<TunnelHealthStatus>
   fetchPdf?: typeof fetch
@@ -517,6 +520,7 @@ async function handleDeleteArticle(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: ApiDependencies,
+  eventHub: BriefingEventHub,
   date: string,
 ): Promise<void> {
   if (request.method !== 'DELETE') {
@@ -551,6 +555,7 @@ async function handleDeleteArticle(
       sendJson(response, 404, errors.briefingNotFound)
       return
     }
+    eventHub.broadcast({ type: 'article-deleted', date })
     response.writeHead(204, { 'Cache-Control': 'no-store' })
     response.end()
   } catch (error) {
@@ -668,6 +673,7 @@ async function handlePublish(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: ApiDependencies,
+  eventHub: BriefingEventHub,
   expectedTokenDigest: Buffer,
 ): Promise<void> {
   if (!hasValidBearerToken(request, expectedTokenDigest)) {
@@ -732,6 +738,13 @@ async function handlePublish(
       return
     }
 
+    if (result === 'created') {
+      eventHub.broadcast({ type: 'briefing-published', date: edition.date })
+    }
+    if (runId !== undefined) {
+      eventHub.broadcast({ type: 'briefing-run-updated', date: edition.date })
+    }
+
     sendJson(response, result === 'created' ? 201 : 200, edition)
   } catch (error) {
     dependencies.reportError?.(error)
@@ -743,6 +756,7 @@ async function handleBriefingRuns(
   request: IncomingMessage,
   response: ServerResponse,
   dependencies: ApiDependencies,
+  eventHub: BriefingEventHub,
   expectedTokenDigest: Buffer,
   runId: string | undefined,
   action: 'complete' | 'stage' | undefined,
@@ -763,6 +777,7 @@ async function handleBriefingRuns(
     }
     try {
       await clearBriefingRuns(dependencies.database)
+      eventHub.broadcast({ type: 'briefing-run-updated' })
       response.writeHead(204, { 'Cache-Control': 'no-store' })
       response.end()
     } catch (error) {
@@ -810,7 +825,10 @@ async function handleBriefingRuns(
       const result = await updateBriefingRunStage(database, runId, input.stage)
       if (result.kind === 'missing') sendJson(response, 404, errors.briefingRunNotFound)
       else if (result.kind === 'conflict') sendJson(response, 409, errors.briefingRunConflict)
-      else sendJson(response, 200, result.run)
+      else {
+        eventHub.broadcast({ type: 'briefing-run-updated', date: result.run.targetEditionDate })
+        sendJson(response, 200, result.run)
+      }
       return
     }
 
@@ -823,7 +841,10 @@ async function handleBriefingRuns(
       const result = await completeBriefingRun(database, runId, input.outcome)
       if (result.kind === 'missing') sendJson(response, 404, errors.briefingRunNotFound)
       else if (result.kind === 'conflict') sendJson(response, 409, errors.briefingRunConflict)
-      else sendJson(response, 200, result.run)
+      else {
+        eventHub.broadcast({ type: 'briefing-run-updated', date: result.run.targetEditionDate })
+        sendJson(response, 200, result.run)
+      }
       return
     }
 
@@ -844,7 +865,12 @@ async function handleBriefingRuns(
       trigger: input.trigger,
     }, currentTime)
     if (result.kind === 'conflict') sendJson(response, 409, errors.briefingRunConflict)
-    else sendJson(response, result.kind === 'created' ? 201 : 200, result.run)
+    else {
+      if (result.kind === 'created') {
+        eventHub.broadcast({ type: 'briefing-run-updated', date: result.run.targetEditionDate })
+      }
+      sendJson(response, result.kind === 'created' ? 201 : 200, result.run)
+    }
   } catch (error) {
     if (error instanceof RequestError) {
       sendJson(response, error.statusCode, error.body)
@@ -1562,6 +1588,7 @@ async function handleRequest(
   synthesizeSpeech: ResearchSpeechSynthesizer,
   answerQuestion: ResearchQuestionAnswerer,
   listQaModels: ResearchQaModelCatalog,
+  eventHub: BriefingEventHub,
   staticFileHandler?: StaticFileHandler,
 ): Promise<void> {
   const pathname = new URL(request.url ?? '/', 'http://localhost').pathname
@@ -1671,7 +1698,7 @@ async function handleRequest(
   }
   const articleMatch = /^\/api\/briefings\/([^/]+)\/articles$/.exec(pathname)
   if (articleMatch) {
-    await handleDeleteArticle(request, response, dependencies, articleMatch[1])
+    await handleDeleteArticle(request, response, dependencies, eventHub, articleMatch[1])
     return
   }
   const briefingRunMatch = /^\/api\/briefing-runs(?:\/([^/]+)(?:\/(complete|stage))?)?$/.exec(pathname)
@@ -1680,6 +1707,7 @@ async function handleRequest(
   const isPreferencesRoute = pathname === '/api/briefing-preferences'
   const isGetRoute = pathname === '/api/health'
     || pathname === '/api/tunnel-health'
+    || pathname === '/api/events'
     || pathname === '/api/research-qa/models'
     || pathname === '/api/reading-list'
     || pathname === '/api/briefings/latest'
@@ -1726,6 +1754,11 @@ async function handleRequest(
     return
   }
 
+  if (pathname === '/api/events') {
+    eventHub.handleStream(request, response)
+    return
+  }
+
   if (pathname === '/api/research-qa/models') {
     request.resume()
     const models = await listQaModels()
@@ -1752,7 +1785,7 @@ async function handleRequest(
       return
     }
 
-    await handlePublish(request, response, dependencies, expectedTokenDigest)
+    await handlePublish(request, response, dependencies, eventHub, expectedTokenDigest)
     return
   }
 
@@ -1766,6 +1799,7 @@ async function handleRequest(
       request,
       response,
       dependencies,
+      eventHub,
       expectedTokenDigest,
       briefingRunMatch[1],
       briefingRunMatch[2] as 'complete' | 'stage' | undefined,
@@ -1811,6 +1845,7 @@ export function createRequestHandler(dependencies: ApiDependencies): RequestList
     ?? createResearchQaModelCatalog()
   const answerQuestion = dependencies.answerResearchQuestion
     ?? createResearchQuestionAnswerer({ listModels: listQaModels })
+  const eventHub = dependencies.eventHub ?? createBriefingEventHub()
   const staticFileHandler = dependencies.staticDistDir
     ? createStaticFileHandler(dependencies.staticDistDir)
     : undefined
@@ -1826,6 +1861,7 @@ export function createRequestHandler(dependencies: ApiDependencies): RequestList
       synthesizeSpeech,
       answerQuestion,
       listQaModels,
+      eventHub,
       staticFileHandler,
     ).catch((error: unknown) => {
       dependencies.reportError?.(error)
