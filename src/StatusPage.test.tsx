@@ -51,7 +51,7 @@ describe('排程狀態', () => {
     ['ready', 'Secure MCP Tunnel 已就緒'],
     ['not_ready', 'Secure MCP Tunnel 尚未就緒'],
     ['unavailable', '無法連到 Secure MCP Tunnel'],
-    ['not_configured', '未偵測到 Secure MCP Tunnel'],
+    ['not_configured', '未使用 Secure MCP Tunnel（僅雲端 ChatGPT 排程需要）'],
     ['unrecognized', '無法確認 Secure MCP Tunnel 的狀態。'],
   ])('shows the local tunnel state %s alongside database health', async (status, label) => {
     showPage([], true, status)
@@ -100,6 +100,16 @@ describe('排程狀態', () => {
     expect(await screen.findByText('尚未到本機設定的執行時間')).toBeVisible()
     expect(screen.getByText('近期沒有排程回報。')).toBeVisible()
     expect(screen.getByText('手動執行')).toBeVisible()
+  })
+
+  it('shows platform-neutral guidance when today schedule is due with no report yet', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-03T01:00:00Z'))
+    showPage([])
+
+    const today = within(screen.getByRole('region', { name: '今日排程' }))
+    expect(await today.findByText('尚未收到排程回報')).toBeVisible()
+    expect(today.getByText('可在排程介面（Antigravity Automation 或 ChatGPT 已排程）查詢觸發情況，或重新整理以取得最新紀錄。')).toBeVisible()
   })
 
   it('shows a spinner and tracked stage while a run is actively waiting within 15 minutes', async () => {

@@ -1,6 +1,7 @@
 // 引入標準函式庫：環境變數、檔案讀寫與路徑解析
 use std::collections::HashMap;
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,6 +16,28 @@ const APP_DATA_FOLDER: &str = "DailyBriefing";
 // 預設 Compose 開發與本機資料庫名稱
 const DEFAULT_DB_NAME: &str = "daily_briefing_dev";
 const DEFAULT_DB_USER: &str = "daily_briefing";
+
+// 桌面版允許自 `.env` 轉傳給本機 API 子行程的選用環境變數白名單。
+// 註：正式打包桌面版（scripts/prepare-desktop.ts）排除 `kokoro-js`，
+// 語音朗讀改由瀏覽器 WebGPU／單執行緒 WASM 執行，因此不轉傳 `BRIEFING_TTS_*`。
+const API_OPTIONAL_ENV_KEYS: &[&str] = &[
+    "BRIEFING_TRANSLATE_MODEL",
+    "BRIEFING_TRANSLATE_EFFORT",
+    "BRIEFING_QA_MODEL",
+    "DAILY_BRIEFING_TUNNEL_PROFILE",
+    "DAILY_BRIEFING_TUNNEL_HEALTH_PORT",
+];
+
+// 桌面版允許自 `.env` 轉傳給本機 MCP 子行程的選用環境變數白名單。
+const MCP_OPTIONAL_ENV_KEYS: &[&str] = &["MCP_ALLOWED_ORIGIN", "MCP_REQUEST_TIMEOUT_MS"];
+
+/// 標示 `.env` 檔案的載入來源，用來決定敏感執行檔路徑（`BRIEFING_TRANSLATE_BIN`）的信任邊界
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnvFileSource {
+    ExplicitEnvVar,
+    Workspace,
+    AppData,
+}
 
 /// 桌面版執行所需的完整本機設定（所有路徑與憑證皆在本機即時載入，不寫死於安裝檔）
 #[derive(Debug, Clone)]
@@ -41,6 +64,10 @@ pub struct DesktopConfig {
     pub api_port: u16,
     // 本機 MCP 伺服器連接埠（預設 8787）
     pub mcp_port: u16,
+    // 經白名單與信任邊界核對後，轉傳給 API 子行程的選用環境變數
+    pub api_optional_env: Vec<(String, String)>,
+    // 經白名單核對後，轉傳給 MCP 子行程的選用環境變數
+    pub mcp_optional_env: Vec<(String, String)>,
 }
 
 impl DesktopConfig {
@@ -82,8 +109,8 @@ pub fn load_desktop_config(resource_dir: Option<&Path>) -> Result<DesktopConfig,
     // 定位內附的可攜式 Node 24 sidecar（找不到時退回系統 PATH 的 node）
     let node_binary = resolve_node_binary();
 
-    // 決定要使用的 `.env` 檔案：優先環境變數指定 -> 開發目錄既有 `.env` -> `%APPDATA%\DailyBriefing\.env`
-    let env_file = resolve_or_initialize_env_file()?;
+    // 決定要使用的 `.env` 檔案與來源：優先環境變數指定 -> 開發目錄既有 `.env` -> `%APPDATA%\DailyBriefing\.env`
+    let (env_file, env_source) = resolve_or_initialize_env_file()?;
     let env_raw = fs::read_to_string(&env_file)
         .map_err(|err| format!("無法讀取設定檔 {}：{err}", env_file.display()))?;
     let values = parse_dotenv(&env_raw);
@@ -106,6 +133,9 @@ pub fn load_desktop_config(resource_dir: Option<&Path>) -> Result<DesktopConfig,
         return Err("API_PORT、MCP_PORT 與 PostgreSQL 5432 連接埠不可重複。".into());
     }
 
+    let api_optional_env = collect_api_optional_env(&values, env_source);
+    let mcp_optional_env = collect_mcp_optional_env(&values);
+
     Ok(DesktopConfig {
         env_file,
         compose_file,
@@ -118,6 +148,8 @@ pub fn load_desktop_config(resource_dir: Option<&Path>) -> Result<DesktopConfig,
         ingest_token,
         api_port,
         mcp_port,
+        api_optional_env,
+        mcp_optional_env,
     })
 }
 
@@ -176,14 +208,14 @@ fn resolve_node_binary() -> PathBuf {
 }
 
 /// 決定 `.env` 來源：保留本機既有開發資料庫，全新電腦則於 `%APPDATA%\DailyBriefing\` 自動初始化
-fn resolve_or_initialize_env_file() -> Result<PathBuf, String> {
+fn resolve_or_initialize_env_file() -> Result<(PathBuf, EnvFileSource), String> {
     // 優先 1：使用者透過環境變數明確指定的 `.env` 檔案路徑
     if let Ok(explicit) = env::var("DAILY_BRIEFING_ENV_FILE") {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
             let path = PathBuf::from(trimmed);
             if path.is_file() {
-                return Ok(path);
+                return Ok((path, EnvFileSource::ExplicitEnvVar));
             }
             return Err(format!("環境變數 DAILY_BRIEFING_ENV_FILE 指向的檔案不存在：{}", path.display()));
         }
@@ -191,12 +223,64 @@ fn resolve_or_initialize_env_file() -> Result<PathBuf, String> {
 
     // 優先 2：若目前在開發專案資料夾內啟動且已有 `.env` 與 `compose.yaml`，直接沿用既有資料
     if let Some(workspace_env) = detect_workspace_env() {
-        return Ok(workspace_env);
+        return Ok((workspace_env, EnvFileSource::Workspace));
     }
 
     // 優先 3：標準使用者設定目錄 `%APPDATA%\DailyBriefing\.env`（全新電腦自動建立隨機憑證）
     let data_dir = default_app_data_dir()?;
-    ensure_env_file_in_dir(&data_dir)
+    let env_path = ensure_env_file_in_dir(&data_dir)?;
+    Ok((env_path, EnvFileSource::AppData))
+}
+
+/// 依白名單擷取非空選用環境變數
+fn collect_whitelisted_env(
+    values: &HashMap<String, String>,
+    keys: &[&str],
+) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for &key in keys {
+        if let Some(value) = values.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()) {
+            pairs.push((key.to_string(), value.to_string()));
+        }
+    }
+    pairs
+}
+
+/// 嚴格 AND 安全邊界：僅接受受信任來源（AppData / ExplicitEnvVar）且無控制字元之既有絕對路徑檔
+pub fn is_valid_translate_bin(val: &str, env_source: EnvFileSource) -> bool {
+    let trusted_source = matches!(
+        env_source,
+        EnvFileSource::AppData | EnvFileSource::ExplicitEnvVar
+    );
+    trusted_source
+        && !val.is_empty()
+        && !val.chars().any(char::is_control)
+        && Path::new(val).is_absolute()
+        && Path::new(val).is_file()
+}
+
+/// 整理可安全轉傳給本機 API 子行程的選用環境變數（含 `BRIEFING_TRANSLATE_BIN` 嚴格 AND 檢查）
+pub fn collect_api_optional_env(
+    values: &HashMap<String, String>,
+    env_source: EnvFileSource,
+) -> Vec<(String, String)> {
+    let mut pairs = collect_whitelisted_env(values, API_OPTIONAL_ENV_KEYS);
+    if let Some(raw_bin) = values.get("BRIEFING_TRANSLATE_BIN").map(|v| v.trim())
+        && is_valid_translate_bin(raw_bin, env_source)
+    {
+        pairs.push(("BRIEFING_TRANSLATE_BIN".to_string(), raw_bin.to_string()));
+    }
+    pairs
+}
+
+/// 整理可安全轉傳給本機 MCP 子行程的選用環境變數
+pub fn collect_mcp_optional_env(values: &HashMap<String, String>) -> Vec<(String, String)> {
+    collect_whitelisted_env(values, MCP_OPTIONAL_ENV_KEYS)
+}
+
+/// 決定是否將 `.env` 選用變數注入子行程：非空 OS 變數優先，空字串／全空白 OS 變數不覆蓋 `.env`
+pub fn should_apply_dotenv_optional_var(os_value: Option<&OsStr>) -> bool {
+    os_value.is_none_or(|v| v.to_string_lossy().trim().is_empty())
 }
 
 /// 檢查目前工作目錄或上層資料夾是否為已有 `.env` 的 Daily Briefing 專案目錄
@@ -370,5 +454,97 @@ mod tests {
         assert_eq!(first_raw, second_raw);
 
         let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn collects_whitelisted_api_and_mcp_optional_env_and_drops_unknown_keys() {
+        let raw = "\
+BRIEFING_TRANSLATE_MODEL=gemini-4-neon
+BRIEFING_TRANSLATE_EFFORT=medium
+BRIEFING_QA_MODEL=gemini-4-hydrogen
+DAILY_BRIEFING_TUNNEL_PROFILE=daily-briefing-local
+DAILY_BRIEFING_TUNNEL_HEALTH_PORT=8082
+BRIEFING_TTS_VOICE=bf_emma
+MCP_ALLOWED_ORIGIN=http://localhost:6274
+MCP_REQUEST_TIMEOUT_MS=15000
+UNRELATED_SECRET=must-not-forward
+";
+        let values = parse_dotenv(raw);
+
+        let api_env = collect_api_optional_env(&values, EnvFileSource::AppData);
+        assert_eq!(
+            api_env,
+            vec![
+                ("BRIEFING_TRANSLATE_MODEL".to_string(), "gemini-4-neon".to_string()),
+                ("BRIEFING_TRANSLATE_EFFORT".to_string(), "medium".to_string()),
+                ("BRIEFING_QA_MODEL".to_string(), "gemini-4-hydrogen".to_string()),
+                ("DAILY_BRIEFING_TUNNEL_PROFILE".to_string(), "daily-briefing-local".to_string()),
+                ("DAILY_BRIEFING_TUNNEL_HEALTH_PORT".to_string(), "8082".to_string()),
+            ]
+        );
+
+        let mcp_env = collect_mcp_optional_env(&values);
+        assert_eq!(
+            mcp_env,
+            vec![
+                ("MCP_ALLOWED_ORIGIN".to_string(), "http://localhost:6274".to_string()),
+                ("MCP_REQUEST_TIMEOUT_MS".to_string(), "15000".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn enforces_strict_and_security_boundary_for_briefing_translate_bin() {
+        let temp_dir = env::temp_dir().join("daily_briefing_translate_bin_test");
+        let _ = fs::remove_dir_all(&temp_dir);
+        fs::create_dir_all(&temp_dir).expect("應可建立測試目錄");
+
+        let fake_bin = temp_dir.join("agy.exe");
+        fs::write(&fake_bin, b"stub").expect("應可建立測試執行檔");
+        let abs_bin = fake_bin.to_string_lossy().to_string();
+
+        let mut values = HashMap::new();
+        values.insert("BRIEFING_TRANSLATE_BIN".to_string(), abs_bin.clone());
+
+        // 受信任來源 + 既有絕對路徑檔 -> 允許
+        assert!(is_valid_translate_bin(&abs_bin, EnvFileSource::AppData));
+        assert!(is_valid_translate_bin(&abs_bin, EnvFileSource::ExplicitEnvVar));
+        assert_eq!(
+            collect_api_optional_env(&values, EnvFileSource::AppData),
+            vec![("BRIEFING_TRANSLATE_BIN".to_string(), abs_bin.clone())]
+        );
+        assert_eq!(
+            collect_api_optional_env(&values, EnvFileSource::ExplicitEnvVar),
+            vec![("BRIEFING_TRANSLATE_BIN".to_string(), abs_bin.clone())]
+        );
+
+        // Workspace 來源即使指向既有絕對路徑檔也必須拒絕
+        assert!(!is_valid_translate_bin(&abs_bin, EnvFileSource::Workspace));
+        assert!(collect_api_optional_env(&values, EnvFileSource::Workspace).is_empty());
+
+        // 相對路徑、不存在路徑、目錄、含控制字元 -> 一律拒絕
+        assert!(!is_valid_translate_bin("relative/agy.exe", EnvFileSource::AppData));
+        assert!(!is_valid_translate_bin(
+            &temp_dir.join("missing.exe").to_string_lossy(),
+            EnvFileSource::AppData
+        ));
+        assert!(!is_valid_translate_bin(
+            &temp_dir.to_string_lossy(),
+            EnvFileSource::AppData
+        ));
+        assert!(!is_valid_translate_bin(
+            &format!("{abs_bin}\n"),
+            EnvFileSource::AppData
+        ));
+
+        let _ = fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn prefers_non_empty_os_env_over_dotenv_without_clobbering_on_empty_string() {
+        assert!(should_apply_dotenv_optional_var(None));
+        assert!(should_apply_dotenv_optional_var(Some(OsStr::new(""))));
+        assert!(should_apply_dotenv_optional_var(Some(OsStr::new("   "))));
+        assert!(!should_apply_dotenv_optional_var(Some(OsStr::new("gemini-4-neon"))));
     }
 }

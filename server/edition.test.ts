@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 import { InvalidEditionError, parseEditionInput } from './edition.ts'
 import type { ResearchItem } from './edition.ts'
+import { resolveResearchPdfUrls } from './research-pdf.ts'
 import { parseStoredEdition } from '../shared/edition.ts'
 
 async function readExample(): Promise<Record<string, unknown>> {
@@ -67,6 +68,13 @@ describe('briefing ingestion example', () => {
     const input = await readExample()
 
     expect(parseEditionInput(input)).toEqual(input)
+  })
+
+  it('includes at least one research paper that resolves to an allowlisted public PDF URL', async () => {
+    const edition = parseEditionInput(await readExample())
+    const resolvedUrls = edition.research.flatMap((item) => resolveResearchPdfUrls(item))
+
+    expect(resolvedUrls).toContain('https://arxiv.org/pdf/2501.12948.pdf')
   })
 
   it.each([1, 2, 3])('accepts %i highlight(s)', async (count) => {

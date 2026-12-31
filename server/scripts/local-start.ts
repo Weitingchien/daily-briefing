@@ -14,6 +14,30 @@ import { probeTunnelReadiness, readTunnelHealthPort } from '../tunnel-health.ts'
 const viteEntry = 'node_modules/vite/bin/vite.js'
 const execFileAsync = promisify(execFile)
 
+const apiOptionalEnvKeys = [
+  'BRIEFING_TRANSLATE_BIN',
+  'BRIEFING_TRANSLATE_MODEL',
+  'BRIEFING_TRANSLATE_EFFORT',
+  'BRIEFING_QA_MODEL',
+  'BRIEFING_TTS_VOICE',
+  'BRIEFING_TTS_DTYPE',
+  'BRIEFING_TTS_MODEL',
+] as const
+
+function pickDefinedEnv(
+  source: Record<string, string | undefined>,
+  keys: readonly string[],
+): Record<string, string> {
+  const selected: Record<string, string> = {}
+  for (const key of keys) {
+    const value = source[key]
+    if (value !== undefined && value.trim() !== '') {
+      selected[key] = value
+    }
+  }
+  return selected
+}
+
 export function validateLocalDatabase(databaseUrl: string, postgresPassword: string): void {
   const url = URL.parse(databaseUrl)
   if (!url
@@ -184,6 +208,7 @@ export async function startLocalStack(environment = process.env): Promise<void> 
     const apiEnv = { ...baseEnv, API_HOST: api.host, API_PORT: apiPort, BRIEFING_INGEST_TOKEN: api.briefingIngestToken }
     launch('API', node, ['server/index.ts'], {
       ...apiEnv,
+      ...pickDefinedEnv(settings, apiOptionalEnvKeys),
       DATABASE_URL: api.databaseUrl,
       DAILY_BRIEFING_TUNNEL_PROFILE: profile,
       DAILY_BRIEFING_TUNNEL_HEALTH_PORT: settings.DAILY_BRIEFING_TUNNEL_HEALTH_PORT,

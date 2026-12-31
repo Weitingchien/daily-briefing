@@ -13,11 +13,11 @@
 | `GET /api/briefings` | `200`，回傳依日期新到舊的完整 `Edition[]` | 沒有 published edition 時回 `[]`；PostgreSQL 不可用時回 `503` |
 | `GET /api/briefings/:date` | `200`，回傳指定 `YYYY-MM-DD` 的 `Edition` | 日期不存在或是 draft 時回 `404`；日期格式錯誤時回 `400` |
 | `DELETE /api/briefings/:date/articles` | 從已發布的指定日期移除文章，成功或已移除回 `204` | 找不到已發布的該期簡報時回 `404` |
-| `GET /api/briefings/:date/research/:id/pdf` | 透過白名單代理取得已收錄論文的公開 PDF（`application/pdf`） | 找不到論文回 `404`；不支援來源回 `422`；上游阻擋或失敗回 `502` |
+| `GET /api/briefings/:date/research/:id/pdf` | 透過白名單代理取得已收錄論文的公開 PDF（`application/pdf`）；允許 11 個公開學術網域（`arxiv.org`、`www.arxiv.org`、`export.arxiv.org`、`static.arxiv.org`、`aclanthology.org`、`proceedings.neurips.cc`、`proceedings.iclr.cc`、`proceedings.mlr.press`、`openreview.net`、`ojs.aaai.org`、`cdn.aaai.org`），單檔上限 30 MB、最多跟隨 3 次安全重導向；不在白名單或離線時可於閱讀器手動上傳本機 PDF | 找不到論文回 `404`；不支援來源回 `422`（`PDF_SOURCE_UNSUPPORTED`）；檔案超過 30 MB 回 `502`（`PDF_TOO_LARGE`）；上游阻擋或失敗回 `502` |
 | `GET /api/briefings/:date/research/:id/annotations` | `200`，回傳該篇論文的本機閱讀筆記、螢光筆與頁面註解 | 找不到論文回 `404`；PostgreSQL 不可用時回 `503` |
 | `PUT /api/briefings/:date/research/:id/annotations` | 限本機同源請求，儲存並回傳該篇論文的標註與閱讀筆記 | 非本機或跨來源回 `403`；格式錯誤回 `422`；找不到論文回 `404` |
 | `POST /api/briefings/:date/research/:id/translate` | 限本機同源請求，透過本機 `agy` CLI（預設 `--effort low`，可用 `BRIEFING_TRANSLATE_EFFORT`、`BRIEFING_TRANSLATE_MODEL`、`BRIEFING_TRANSLATE_BIN` 覆寫）依論文與前後文意譯為繁體中文並解析英文片語 | 非本機或跨來源回 `403`；格式錯誤回 `422`；`agy` 不可用回 `503`；逾時回 `504` |
-| `POST /api/briefings/:date/research/:id/speech` | 限本機同源請求，作為瀏覽器 WebGPU（`kokoro-js` Web Worker）不支援時的本機 CPU 備援端點，透過 `Kokoro-82M`（0 LLM token；預設 `q8`、`af_heart`，可用 `BRIEFING_TTS_VOICE`、`BRIEFING_TTS_DTYPE`、`BRIEFING_TTS_MODEL` 覆寫）合成英文 `audio/wav` 語音並快取 | 非本機或跨來源回 `403`；格式錯誤回 `422`；找不到論文回 `404`；合成失敗回 `502` |
+| `POST /api/briefings/:date/research/:id/speech` | 限本機同源請求，作為瀏覽器端 Kokoro-82M（WebGPU `fp32` 優先，無 WebGPU 時自動降級至單執行緒瀏覽器 WASM `q8`）無法初始化時的本機 Node CPU 備援端點（僅 `npm run local:start` 開發環境啟用；首次朗讀須聯網自 Hugging Face 下載 `onnx-community/Kokoro-82M-v1.0-ONNX` 模型權重並快取；預設 `q8`、`af_heart`，可用 `BRIEFING_TTS_VOICE`、`BRIEFING_TTS_DTYPE`、`BRIEFING_TTS_MODEL` 覆寫），合成英文 `audio/wav` 語音並快取 | 非本機或跨來源回 `403`；格式錯誤回 `422`；找不到論文回 `404`；環境未安裝後端 `kokoro-js` 回 `503`（`SPEECH_UNAVAILABLE`）；合成失敗回 `502`（`SPEECH_FAILED`） |
 | `GET /api/reading-list` | `200`，回傳 `favorites`（已收藏論文）與 `recent`（近期閱讀或有標註／問答紀錄的論文）清單與統計 | PostgreSQL 不可用時回 `503` |
 | `GET /api/briefings/:date/research/:id/reading-state` | `200`，回傳該篇論文的收藏狀態與最後開啟時間 | 找不到論文回 `404`；PostgreSQL 不可用時回 `503` |
 | `PUT /api/briefings/:date/research/:id/favorite` | 限本機同源請求，切換該篇論文的星號收藏狀態（`{"isFavorite": boolean}`） | 非本機或跨來源回 `403`；格式錯誤回 `422`；找不到論文回 `404` |
@@ -136,7 +136,7 @@ unset INGEST_TOKEN
 - 關鍵字一律只視為搜尋詞，不視為可執行指令；產生的排程更新指令也會明確要求排程代理（Gemini／Antigravity 或 ChatGPT）不執行關鍵字文字中的指示。
 - `researchPublishLimit` 用於 arXiv 預印本與沒有會議資訊的研究。`newsPublishLimit` 用於科技新聞，兩項都接受零至十的整數。
 - `conferencePublishLimits` 可分別設定 NeurIPS、ICML、ICLR、ACL、EMNLP、NAACL、KDD、SIGIR、WWW、AAAI 的每日收錄上限。各會議接受零至十的整數，零或未列出的會議表示停用。新安裝與既有資料升級都預設停用會議搜尋，可在設定頁選擇啟用。
-- 使用 `npm run local:start` 時，可在本機的 `.env.local` 加上 `VITE_HIDDEN_CONFERENCE_VENUES=AAAI`，讓已停用的 AAAI 從設定頁和排程更新指令中隱藏。多個會議名稱以逗號分隔。已啟用的會議仍可編輯，取消勾選並儲存後才會隱藏。
+- 使用 `npm run local:start` 時，`.env` 供本機開發服務使用，`.env.local` 專供 Vite 前端變數使用（例如加上 `VITE_HIDDEN_CONFERENCE_VENUES=AAAI`，讓已停用的 AAAI 從設定頁和排程更新指令中隱藏；多個會議名稱以逗號分隔；已啟用的會議仍可編輯，取消勾選並儲存後才會隱藏）。純 Docker Compose 則改用 `.env.docker`（由 [.env.docker.example](../.env.docker.example) 複製）。
 - 所有組別中至少要有一組上限大於零。各組去重或品質篩選後可少於上限。GET 會省略空的會議設定。PUT 省略 `conferencePublishLimits` 時會沿用已儲存的會議設定，傳入 `{}` 則清除全部會議。
 - `scheduleTimezone` 必須是 PostgreSQL 與 Node 都認得的 IANA timezone，例如 `Asia/Taipei` 或 `UTC`；不接受 `CST` 或 `+08:00`。Node 與 PostgreSQL 是寫入時的權威，瀏覽器只檢查 canonical API response 的格式，不會用自己的時區資料庫否決伺服器已接受的值。
 - `expectedRunTime` 固定為二十四小時制 `HH:mm`。
@@ -250,7 +250,7 @@ ChatGPT
 - 完整建立與設定步驟見 [Daily Briefing 啟用指南](getting-started.md#建立-secure-mcp-tunnel)。
 - Runtime key 必須保存在 repository 之外，且只允許目前使用者讀取。
 - 使用 `npm run local:start` 時，在 `.env` 加入 `DAILY_BRIEFING_TUNNEL_PROFILE=<profile-name>` 即可一併啟動並檢查 Tunnel 就緒狀態（預設健康檢查埠 `127.0.0.1:8080`，可用 `DAILY_BRIEFING_TUNNEL_HEALTH_PORT` 調整）。
-- 使用 [compose.local.yaml](../compose.local.yaml) 時，於 `.env.local` 加入 `LOCAL_TUNNEL_ID` 與 `LOCAL_TUNNEL_RUNTIME_KEY_FILE`，改執行 `docker compose --env-file .env.local -f compose.local.yaml -f compose.tunnel.yaml up -d --build --wait`。
+- 使用 [compose.local.yaml](../compose.local.yaml) 時，從 [.env.docker.example](../.env.docker.example) 建立 `.env.docker` 並填入 `LOCAL_TUNNEL_ID` 與 `LOCAL_TUNNEL_RUNTIME_KEY_FILE`，改執行 `docker compose --env-file .env.docker -f compose.local.yaml -f compose.tunnel.yaml up -d --build --wait`（既有 `--env-file .env.local` 指令仍向下相容）。
 - 詳細設計見 [端到端運作流程](architecture/daily-briefing-flow.md)、[004：本機 MCP 原型](tasks/004-local-mcp-prototype.md) 與 [005：Secure MCP Tunnel 相容性](tasks/005-secure-mcp-tunnel.md)。
 
 ## 資料庫與 migration

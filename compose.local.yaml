@@ -4,9 +4,10 @@ x-backend-build: &backend-build
   context: .
   target: backend
 
+# Set LOCAL_POSTGRES_PASSWORD in .env.docker (copied from .env.docker.example)
 x-database-environment: &database-environment
   DATABASE_URL: postgresql://daily_briefing@postgres:5432/daily_briefing_local
-  PGPASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env.local}
+  PGPASSWORD: ${LOCAL_POSTGRES_PASSWORD:?}
 
 services:
   postgres:
@@ -14,7 +15,7 @@ services:
     command: ["postgres", "-c", "timezone=Asia/Taipei"]
     environment:
       POSTGRES_DB: daily_briefing_local
-      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?Set LOCAL_POSTGRES_PASSWORD in .env.local}
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:?}
       POSTGRES_USER: daily_briefing
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -51,7 +52,7 @@ services:
     network_mode: service:gateway
     environment:
       <<: *database-environment
-      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.local}
+      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.docker}
     depends_on:
       gateway:
         condition: service_started
@@ -73,7 +74,7 @@ services:
     command: ["node", "server/mcp/index.ts"]
     network_mode: service:gateway
     environment:
-      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.local}
+      BRIEFING_INGEST_TOKEN: ${LOCAL_BRIEFING_INGEST_TOKEN:?Set LOCAL_BRIEFING_INGEST_TOKEN in .env.docker}
     depends_on:
       gateway:
         condition: service_started

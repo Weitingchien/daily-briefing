@@ -1,68 +1,228 @@
 # Daily Briefing 啟用指南
 
-第一次設定完成後，每次只需一條指令就能啟動網站、資料庫和已設定的 Tunnel。若要讓 ChatGPT 每天將摘要寫進這台電腦，還需在 ChatGPT 建立或更新排程。
+本指南協助你依使用情境選擇合適的啟動方式、完成 Antigravity／Gemini 本機排程（推薦）或選用的 ChatGPT ＋ Secure MCP Tunnel 設定，並提供升級、資料庫備份／還原與完全重置指令。
 
-| 你想做什麼 | 從哪裡開始 |
-| --- | --- |
-| 在新電腦使用 Daily Briefing | [Docker Compose 一鍵啟動](#docker-compose-一鍵啟動) |
-| 讓 ChatGPT 把摘要寫入本機 | [建立 Secure MCP Tunnel](#建立-secure-mcp-tunnel) |
-| 沿用已有的 WSL 開發資料庫 | [WSL 一鍵啟動](#wsl-一鍵啟動) |
+## 選擇啟動方式（3 種模式功能對照）
 
-## Docker Compose 一鍵啟動
+| 項目 | Windows 桌面版（Tauri v2） | 本機開發版（`npm run local:start`） | 純 Docker Compose（免裝 Node.js 的核心簡報容器版） |
+| --- | --- | --- | --- |
+| 適用情境 | Windows 日常背景常駐、系統匣開機自啟、免開終端機 | 開發除錯，或 macOS／Linux／WSL／Windows 原生完整功能 | 不想在本機安裝 Node.js 的另一台電腦快速啟動核心簡報 |
+| 事前工具 | Docker Desktop（安裝檔內附可攜式 Node 24） | Node.js 24（`npm ci`）＋ Docker Desktop / Engine | 僅需 Docker Desktop / Engine（免裝 Node.js） |
+| 網頁網址 | `http://127.0.0.1:3000/` | `http://127.0.0.1:5173/`（可改 `DAILY_BRIEFING_WEB_PORT`） | `http://127.0.0.1:5174/`（可改 `LOCAL_WEB_PORT`） |
+| 本機 MCP 端點 | `http://127.0.0.1:8787/mcp` | `http://127.0.0.1:8787/mcp` | `http://127.0.0.1:8788/mcp`（可改 `LOCAL_MCP_PORT`） |
+| 環境設定檔 | `%APPDATA%\DailyBriefing\.env`（首次自動產生） | 專案根目錄 `.env`（由 `.env.example` 複製） | 專案根目錄 `.env.docker`（由 `.env.docker.example` 複製） |
+| PostgreSQL 資料庫 | `daily_briefing_dev`（與開發版共用 volume） | `daily_briefing_dev`（與桌面版共用 volume） | `daily_briefing_local`（獨立專案與 volume，不衝突） |
+| 簡報瀏覽、SSE 與 PDF 代理／標註 | 完整支援 | 完整支援 | 完整支援 |
+| 閱讀器 `agy` 翻譯與 PDF 全文問答 | 支援（本機或自動橋接 WSL `agy`） | 支援（需本機安裝登入 `agy`） | **不支援**（容器內無 `agy` CLI） |
+| Kokoro-82M 語音朗讀 | 瀏覽器 WebGPU（`fp32`）優先，無 WebGPU 自動降級單執行緒瀏覽器 WASM（`q8`）；無後端 CPU 備援 | 瀏覽器 WebGPU／單執行緒 WASM ＋ **後端 Node CPU 備援** | 瀏覽器 WebGPU／單執行緒 WASM；**容器內預設無後端 CPU 備援** |
 
-### 第一次設定
+> 關於三個環境設定檔的分工：
+>
+> - `.env`（由 [.env.example](../.env.example) 複製）：本機開發版（`npm run local:start`、`api:*`、`mcp:*`、`db:*`）。
+> - `.env.local`：專供 Vite 前端設定使用（例如 `VITE_HIDDEN_CONFERENCE_VENUES=AAAI`）；切勿放入任何密碼或 token。
+> - `.env.docker`（由 [.env.docker.example](../.env.docker.example) 複製）：純 Docker Compose（[compose.local.yaml](../compose.local.yaml) 與 [compose.tunnel.yaml](../compose.tunnel.yaml)）。
 
-1. 安裝並啟動 Docker。Windows 和 macOS 可使用 Docker Desktop，Linux 可使用 Docker Engine 與 Compose。若要在 WSL 下操作，先在 Docker Desktop 啟用該發行版的 WSL integration。執行 `docker version` 時，應看得到 Client 和 Server 資訊。 [Docker 安裝指南](https://docs.docker.com/get-docker/)
-2. 下載或解壓 Daily Briefing 專案，在終端進入包含 [compose.local.yaml](../compose.local.yaml) 的資料夾。
-3. 在這個資料夾建立名為 `.env.local` 的純文字檔。下方兩個值各自換成不同的隨機字串。可用密碼管理器產生 32 個以上的英數字元。Windows 儲存時確認檔名沒有多出 `.txt`。
+詳細桌面版安裝、建置與排錯請見 [Windows 桌面應用程式指南](desktop-app.md)。
 
-   ```dotenv
-   LOCAL_POSTGRES_PASSWORD=replace-with-a-random-password
-   LOCAL_BRIEFING_INGEST_TOKEN=replace-with-a-different-random-string
+## 本機開發版（macOS / Linux / WSL / 原生 Windows PowerShell）
+
+`npm run local:start` 原生支援 macOS、Linux、WSL 與原生 Windows PowerShell。請先安裝 Node.js 24（依 [.nvmrc](../.nvmrc)）與 Docker Desktop（或 Docker Engine），並在專案根目錄執行 `npm ci`。
+
+### macOS / Linux / WSL（bash）
+
+1. 從範例建立 `.env`（已有 `.env` 時沿用原檔）：
+
+   ```bash
+   test -f .env || cp .env.example .env
    ```
 
-### 啟動並打開網站
+2. 產生本機密碼與寫入 Token，並填入 `.env`（將 `POSTGRES_PASSWORD` 與 `DATABASE_URL` 裡的示範密碼換成同一個純英數密碼，將 64 字元 Token 填入 `BRIEFING_INGEST_TOKEN`）：
+
+   ```bash
+   openssl rand -hex 16   # 用於 POSTGRES_PASSWORD 與 DATABASE_URL
+   openssl rand -hex 32   # 用於 BRIEFING_INGEST_TOKEN
+   ```
+
+3. 一鍵啟動全部服務：
+
+   ```bash
+   npm run local:start
+   ```
+
+### 原生 Windows（PowerShell）
+
+1. 從範例建立 `.env`（已有 `.env` 時不覆寫）：
+
+   ```powershell
+   if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+   ```
+
+2. 直接使用 Node.js 產生隨機密碼與 Token（免安裝 `openssl`），填入 `.env`：
+
+   ```powershell
+   node -e "console.log('POSTGRES_PASSWORD=' + require('crypto').randomBytes(16).toString('hex'))"
+   node -e "console.log('BRIEFING_INGEST_TOKEN=' + require('crypto').randomBytes(32).toString('hex'))"
+   ```
+
+3. 一鍵啟動全部服務：
+
+   ```powershell
+   npm run local:start
+   ```
+
+終端顯示就緒後，開啟 [本機開發版網站](http://127.0.0.1:5173/)（MCP 端點位於 `http://127.0.0.1:8787/mcp`）。若 `5173` 已被占用，可在 `.env` 設定 `DAILY_BRIEFING_WEB_PORT=55173`。按 `Ctrl+C` 停止 API、MCP 與 Vite（保留 PostgreSQL）；若要連同資料庫容器一起停止，執行 `npm run db:down`。
+
+### 手動灌入範例簡報（選用）
+
+[docs/examples/briefing-ingest.json](examples/briefing-ingest.json) 內含一篇公開 arXiv 論文，寫入後即可直接在閱讀器測試自動載入 PDF。
+
+macOS / Linux / WSL（bash）：
 
 ```bash
-docker compose --env-file .env.local -f compose.local.yaml up -d --build --wait
+read -rsp 'Ingest token: ' INGEST_TOKEN && printf '\n'
+curl --fail-with-body \
+  -H "Authorization: Bearer ${INGEST_TOKEN}" \
+  -H 'Content-Type: application/json' \
+  --data-binary @docs/examples/briefing-ingest.json \
+  http://127.0.0.1:3000/api/briefings
+unset INGEST_TOKEN
 ```
 
-第一次會下載基底映像、建置網站並套用資料庫 migration。完成後開啟 [本機網站](http://127.0.0.1:5174/)。瀏覽器可用 [健康檢查](http://127.0.0.1:5174/api/health) 確認 API 和資料庫都回報 `ok`。
+原生 Windows PowerShell（不留 Token 於指令紀錄）：
 
-第一次看到空的頁面是正常的。這個版本使用獨立的 PostgreSQL 資料庫，先前 WSL 開發版的簡報和設定仍保留在原資料庫。
+```powershell
+$secure = Read-Host 'Ingest token' -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try {
+  $token = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr).Trim()
+  Invoke-RestMethod -UseBasicParsing -Method Post -Uri 'http://127.0.0.1:3000/api/briefings' `
+    -Headers @{ Authorization = "Bearer $token" } `
+    -ContentType 'application/json; charset=utf-8' `
+    -InFile 'docs/examples/briefing-ingest.json'
+} finally {
+  [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+  Remove-Variable token, secure, bstr -ErrorAction SilentlyContinue
+}
+```
+
+## 純 Docker Compose（免裝 Node.js 的核心簡報容器版）
+
+此模式適合不想在本機安裝 Node.js 的電腦，提供完整簡報網站、SSE 即時更新、PDF 代理／標註、瀏覽器 WebGPU／單執行緒 WASM 語音朗讀，以及本機直連 MCP（`http://127.0.0.1:8788/mcp`）。它使用獨立資料庫 `daily_briefing_local`，不會與開發版／桌面版的 `daily_briefing_dev` 衝突；但容器內**不含 `agy` CLI（翻譯與全文問答不可用）**，且預設**不啟用後端 CPU 語音備援**。
+
+### 首次設定 `.env.docker`
+
+1. 安裝並啟動 Docker（Windows／macOS 使用 Docker Desktop，Linux 使用 Docker Engine 與 Compose；確認 `docker version` 正常）。 [Docker 安裝指南](https://docs.docker.com/get-docker/)
+2. 在專案根目錄從 [.env.docker.example](../.env.docker.example) 複製出 `.env.docker`：
+
+   ```bash
+   # macOS / Linux / WSL
+   test -f .env.docker || cp .env.docker.example .env.docker
+   ```
+
+   ```powershell
+   # Windows PowerShell
+   if (-not (Test-Path .env.docker)) { Copy-Item .env.docker.example .env.docker }
+   ```
+
+3. 編輯 `.env.docker`，將 `LOCAL_POSTGRES_PASSWORD` 與 `LOCAL_BRIEFING_INGEST_TOKEN` 各自換成不同的 32 字元以上隨機字串（`.env.docker` 已被 `.gitignore` 忽略，切勿提交）。
+
+### 啟動容器並打開網站
+
+```bash
+docker compose --env-file .env.docker -f compose.local.yaml up -d --build --wait
+```
+
+完成後開啟 [Docker Compose 版網站](http://127.0.0.1:5174/)，或開啟 [健康檢查](http://127.0.0.1:5174/api/health) 確認回傳 `ok`。本機 MCP 端點為 `http://127.0.0.1:8788/mcp`（既有 `--env-file .env.local` 指令仍向下相容，但建議改用 `.env.docker` 以避免與 Vite `.env.local` 混淆）。
+
+停止並保留資料時，將指令結尾的 `up -d --build --wait` 改為 `down`：
+
+```bash
+docker compose --env-file .env.docker -f compose.local.yaml down
+```
+
+## 連接 Antigravity / Gemini（推薦，免設 Tunnel）
+
+本專案推薦直接由本機 Antigravity 搭配 Gemini 與內建網頁搜尋執行每日排程，不需建立雲端 Tunnel。
+
+### 步驟 1：確認本機 Antigravity CLI 狀態
+
+在終端機確認已安裝並登入 `agy`：
+
+```bash
+agy --version
+agy models
+```
+
+> 未安裝 `agy` 時，網站瀏覽、手動寫入簡報、PDF 閱讀與標註、以及瀏覽器 WebGPU／單執行緒 WASM 語音朗讀皆可正常運作；僅閱讀器「翻譯」與「論文問答（PDF）」需要本機 `agy`。
+
+### 步驟 2：設定 `mcp_config.json`
+
+編輯 Antigravity 全域設定檔：
+
+- macOS / Linux / WSL：`~/.gemini/config/mcp_config.json`
+- Windows：`%USERPROFILE%\.gemini\config\mcp_config.json`
+
+加入 `daily-briefing-local` 伺服器設定：
+
+```json
+{
+  "mcpServers": {
+    "daily-briefing-local": {
+      "url": "http://127.0.0.1:8787/mcp"
+    }
+  }
+}
+```
+
+> 若改用純 Docker Compose 模式，請將 `"url"` 改為 `"http://127.0.0.1:8788/mcp"`（或你在 `.env.docker` 自訂的 `LOCAL_MCP_PORT`）。儲存後重新整理 Antigravity MCP 連線。
+
+### 步驟 3：以 `check_briefing_service` 做唯讀驗收
+
+確認 Daily Briefing 服務正在運作後，在 Antigravity 對話中測試唯讀工具：
+
+> 請呼叫 `daily-briefing-local` 的 `check_briefing_service`，確認本機 API 與資料庫可用。只做唯讀檢查。
+
+看到 `"ready": true` 與 `"database": "ok"` 即表示本機 MCP 連線正常。
+
+### 步驟 4：設定關鍵字並建立每日 Automation
+
+1. 開啟網站的 **本機設定**（`/settings`）。全新安裝的關鍵字預設為空，**未填入關鍵字並儲存前，排程一律會以 `no_keywords` 略過**。
+2. 填入關注關鍵字、每日收錄上限（可勾選想追蹤的頂會）、期望執行時間與時區，點 **儲存本機設定**。
+3. 點 **複製指令**，將內容貼入 Antigravity 的每日 **Automation**（模型選擇 Gemini 並開啟網頁搜尋工具），確認每日觸發時間與時區。
+4. 排程執行後，可於網站 **執行狀態**（`/status`）追蹤即時階段與結果。
 
 ## 建立 Secure MCP Tunnel
 
-Tunnel 讓 ChatGPT 透過本機的 `tunnel-client` 呼叫 Daily Briefing 的 MCP 工具。摘要寫入本機 PostgreSQL，網站再透過 API 讀取。只想開啟網站時，可以直接使用上一節的指令。
+> 僅在使用雲端 **ChatGPT Scheduled Task** 時需要此節設定；使用上方 Antigravity 本機直連模式時請直接略過（`/status` 顯示「未使用 Secure MCP Tunnel（僅雲端 ChatGPT 排程需要）」屬正常狀態）。
+
+Tunnel 讓 ChatGPT 透過本機的 `tunnel-client` 呼叫 Daily Briefing 的 MCP 工具。摘要寫入本機 PostgreSQL，網站再透過 API 讀取。
 
 ### 在 OpenAI Platform 建立通道和 Runtime key
 
 1. 開啟 [OpenAI Platform 的 Tunnels](https://platform.openai.com/settings/organization/tunnels)，確認選對 organization，再點 **Create tunnel**。名稱可用 `Daily Briefing Local`。關聯你要使用的 ChatGPT workspace，建立後複製完整的 **Tunnel ID**。建立 Tunnel 需要 `Tunnels Read + Manage`。 [OpenAI Secure MCP Tunnel 指南](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
 2. 在同一 organization 的 [API keys](https://platform.openai.com/settings/organization/api-keys) 建立一把 **Restricted** Runtime key，授予 `Tunnels Read + Use`。已有對應的 Tunnel 和 Runtime key 時可沿用。 [OpenAI Tunnel 權限說明](https://github.com/openai/tunnel-client/blob/v0.0.22/docs/permissions.md#creating-keys)
-3. 把 Runtime key 存到專案資料夾外的純文字檔 `runtime.key`，檔案只放金鑰本身，並限制為自己可讀。在 WSL 或 Linux 可放在家目錄下的 `.config/tunnel-client/`，將目錄權限設為 `700`，檔案權限設為 `600`。
-
-Tunnel ID 用來選擇通道，Runtime key 由 `tunnel-client` 讀取以驗證身分。連接時只在 ChatGPT 的通道欄位使用 Tunnel ID。Runtime key 保存在本機金鑰檔。
+3. 把 Runtime key 存到專案資料夾外的純文字檔 `runtime.key`，檔案只放金鑰本身，並限制為自己可讀（Linux／macOS／WSL 建議目錄 `700`、檔案 `600`）。
 
 ### Docker Compose 版接上 Tunnel
 
-在既有的 `.env.local` 新增下面兩項，把值換成你自己的 Tunnel ID 和金鑰檔**絕對路徑**。路徑要符合你執行 Docker Compose 的環境，例如 Windows 用 `C:/Users/你的帳號/.config/tunnel-client/runtime.key`，WSL 用 `/home/你的帳號/.config/tunnel-client/runtime.key`。金鑰檔由 Docker 唯讀掛載。
+在既有的 `.env.docker` 新增下面兩項，換成自己的 Tunnel ID 與金鑰檔**絕對路徑**（Windows 例如 `C:/Users/你的帳號/.config/tunnel-client/runtime.key`，Linux／WSL 例如 `/home/你的帳號/.config/tunnel-client/runtime.key`）：
 
 ```dotenv
 LOCAL_TUNNEL_ID=replace-with-your-tunnel-id
 LOCAL_TUNNEL_RUNTIME_KEY_FILE=/absolute/path/to/runtime.key
 ```
 
-從這次開始，用下面這條指令同時啟動 Daily Briefing 和 Tunnel。Docker 會下載官方 `tunnel-client` 映像並等候就緒。若有舊的主機端 `tunnel-client` 在用同一個 Tunnel ID，先停止那個程序。 [OpenAI tunnel-client Docker 指南](https://github.com/openai/tunnel-client/blob/v0.0.22/docs/deployment/docker.md)
+以包含 [compose.tunnel.yaml](../compose.tunnel.yaml) 的指令同時啟動 Daily Briefing 與 Tunnel（若有舊的主機端 `tunnel-client` 使用同一個 Tunnel ID，請先停止）： [OpenAI tunnel-client Docker 指南](https://github.com/openai/tunnel-client/blob/v0.0.22/docs/deployment/docker.md)
 
 ```bash
-docker compose --env-file .env.local -f compose.local.yaml -f compose.tunnel.yaml up -d --build --wait
+docker compose --env-file .env.docker -f compose.local.yaml -f compose.tunnel.yaml up -d --build --wait
 ```
 
-### WSL 開發版接上 Tunnel
+### 本機開發版接上 Tunnel
 
-先完成 [WSL 一鍵啟動](#wsl-一鍵啟動) 的第一次設定。從 [OpenAI Platform 的 Tunnels](https://platform.openai.com/settings/organization/tunnels) 下載 Linux 版 `tunnel-client`，並依官方指引安裝。在 WSL 執行 `tunnel-client --version` 確認可用。 [OpenAI tunnel-client 安裝指引](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#set-up-tunnel-client)
+從 [OpenAI Platform 的 Tunnels](https://platform.openai.com/settings/organization/tunnels) 下載對應平台的 `tunnel-client` 並確認 `tunnel-client --version` 可用。 [OpenAI tunnel-client 安裝指引](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#set-up-tunnel-client)
 
-如果還沒有 profile，可用下列範例建立。換成自己的 Tunnel ID，並確認金鑰檔位置正確。如果 `MCP_PORT` 有調整，網址也要使用相同的連接埠。
+建立 profile（若 `MCP_PORT` 有調整請同步修改 URL）：
 
 ```bash
 tunnel-client init \
@@ -73,73 +233,121 @@ tunnel-client init \
   --mcp-server-url http://127.0.0.1:8787/mcp
 ```
 
-在專案的 `.env` 加入 `DAILY_BRIEFING_TUNNEL_PROFILE=daily-briefing-local`。沿用既有 profile 時，填入既有名稱。之後執行 `npm run local:start` 就會一起啟動 Tunnel 並等候就緒，最多 30 秒。
+在專案 `.env` 加入 `DAILY_BRIEFING_TUNNEL_PROFILE=daily-briefing-local`，之後執行 `npm run local:start` 即會一併啟動 Tunnel 並等待就緒（最多 30 秒）。若執行檔不在 `PATH` 或 `~/.local/bin/tunnel-client`，可在 `.env` 設定 `DAILY_BRIEFING_TUNNEL_CLIENT`；健康檢查預設埠 `8080` 被占用時，可改設 `DAILY_BRIEFING_TUNNEL_HEALTH_PORT`。
 
-若執行檔未加入 `PATH`，啟動器也會查找 `~/.local/bin/tunnel-client`，或使用 `.env` 裡的 `DAILY_BRIEFING_TUNNEL_CLIENT` 完整路徑。健康檢查預設使用本機 `8080`。若已被占用，可在 `.env` 設定 `DAILY_BRIEFING_TUNNEL_HEALTH_PORT` 為另一個空閒的連接埠。
+## 連接 ChatGPT 並啟用排程（選用）
 
-## 連接 ChatGPT 並驗收
+保持 Daily Briefing 與 Tunnel 運作，先到網站 **執行狀態**（`/status`）確認顯示 **Secure MCP Tunnel 已就緒**，再於 ChatGPT 完成設定：
 
-保持 Daily Briefing 與 Tunnel 運作，再到 ChatGPT 完成一次設定。
+1. 在 [ChatGPT 外掛程式](https://chatgpt.com/plugins) 點 **新增 → 新增自訂 MCP 伺服器**，名稱填 `Daily Briefing Local`，連線選 **通道** 並選取你的 Tunnel，身分驗證選 **無需身分驗證**（Tunnel 本身仍受 Runtime key 保護）。 [OpenAI 的 ChatGPT 連接步驟](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#connect-from-chatgpt)
+2. 在新對話中請它呼叫 `check_briefing_service` 確認回傳 `"ready": true` 與 `"database": "ok"`。
+3. 前往網站 **本機設定**（`/settings`）填入關鍵字、收錄上限與期望時間並儲存，點擊 **複製指令**，貼到 ChatGPT **已排程** 的「每日興趣摘要」任務中即可。 [ChatGPT 排程說明](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
 
-先到網站的「排程狀態」（`/status`），確認「本機服務」卡片顯示 **Secure MCP Tunnel 已就緒**。如果 WSL 啟動時等候逾時，只要 tunnel-client 程序仍在運作，終端會顯示警告，網站也會繼續運作。按「重新整理」可重新檢查。完成以下步驟後，即可確認 ChatGPT 外掛也能透過 Tunnel 呼叫本機。
+## 升級、備份與完全重置
 
-1. 在 [ChatGPT 外掛程式](https://chatgpt.com/plugins) 點 **新增 → 新增自訂 MCP 伺服器**。
-2. 名稱可填 `Daily Briefing Local`。連線選 **通道**，選取已建立的 Tunnel，或貼上 **Tunnel ID**。本機的 `127.0.0.1` 網址是 `tunnel-client` 的轉送目標。
-3. 此專案的本機 MCP 未實作 OAuth，在受信任的通道上選 **無需身分驗證**。這個選項適用於 MCP 這一層，Tunnel 仍使用 Runtime key 連線。確認通道資訊，閱讀提示後再建立並連接外掛。 [OpenAI 的 ChatGPT 連接步驟](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels#connect-from-chatgpt)
-4. 開啟新對話並選用剛連接的外掛，輸入下面這段話進行唯讀測試。
+### 升級到最新版本
 
-   > 請呼叫 Daily Briefing Local 的 `check_briefing_service`，確認本機資料庫可用。只檢查連線。
+- **本機開發版（`npm run local:start`）**：先按 `Ctrl+C` 停止服務，執行 `git pull && npm ci`，再重新執行 `npm run local:start`（會自動套用新增的 SQL migrations）。
+- **純 Docker Compose**：執行 `git pull`，再重跑 `docker compose --env-file .env.docker -f compose.local.yaml up -d --build --wait`（`migrate` 容器會自動套用新 migration）。
+- **Windows 桌面版**：重新建置或執行新版安裝檔，啟動時會自動套用資料庫 migration；詳見 [Windows 桌面應用程式指南](desktop-app.md)。
+- **同步 MCP 工具定義**：若更新包含新增或異動 MCP 工具，重啟服務後記得於 Antigravity（或 ChatGPT 外掛）重新整理 MCP 連線。
 
-   回傳 `"database": "ok"` 和 `"ready": true`，表示 ChatGPT 已能經 Tunnel 連到本機服務。
+### 資料庫備份與還原
 
-## 啟用每日排程
+> **切勿將 `.sql` 備份檔提交至 Git**；建議存於專案目錄外。
+>
+> **Windows PowerShell 5.1 注意**：請勿使用 `docker compose exec ... pg_dump > backup.sql` 或 `<` 重導向，因為 Windows PowerShell 5.1 的 `>` 會以系統編碼／UTF-16LE（含 BOM）轉存而毀損中文與 SQL，且不支援 `<`。請改用下方 `pg_dump -f /tmp/...` ＋ `docker compose cp` 安全寫法。
 
-1. 開啟 Daily Briefing 的 **本機設定**（`/settings`），設定關鍵字、每日收錄上限、期望執行時間和時區後儲存。想收錄頂會正式論文時，在「每日收錄上限」勾選要追蹤的會議，並為每場各填 1 至 10 篇。
-2. 到 ChatGPT 的 **已排程** 開啟「每日興趣摘要」。如果是第一次使用，先新增一個名為「每日興趣摘要」的每日排程。
-3. 回到 **本機設定** 點 **複製指令**，貼到這個排程的聊天室。確認 ChatGPT 顯示的頻率、時間與時區，並確認此排程可以使用 Daily Briefing 外掛。 [ChatGPT 排程說明](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt)
-4. 等排程跑完後，在本機網站的 **排程狀態**（`/status`）查看結果，發布成功的簡報會出現在首頁與歷史簡報。若 ChatGPT 要求核准寫入，請在排程聊天室檢查等待中的操作。
+#### 開發版與桌面版（資料庫 `daily_briefing_dev`，專案 `daily-briefing`）
 
-排程執行時，請讓電腦保持開機，並維持 Docker、Daily Briefing 和 Tunnel 運作。本機設定頁儲存的是期望的時間，實際觸發時間以 ChatGPT 顯示的排程為準。
-
-已安裝的專案若要啟用頂會收錄，先重啟本機服務，讓一鍵啟動套用 migration。
-接著重新整理 ChatGPT 外掛的工具，儲存會議設定並重新複製排程指令。
-
-## WSL 一鍵啟動
-
-此方式適合沿用目前的開發環境。在 WSL 安裝 Node.js 24，啟用 Docker Desktop 的 WSL integration，並在專案目錄執行 `npm ci`。
-
-第一次使用時，從 [.env.example](../.env.example) 建立 `.env`。已經有 `.env` 時沿用原檔。
+macOS / Linux / WSL（bash）：
 
 ```bash
-test -f .env || cp .env.example .env
+# 備份（於容器內產出 UTF-8 SQL 後複製到本機）
+docker compose -f compose.yaml -p daily-briefing exec -T postgres \
+  pg_dump -U daily_briefing -d daily_briefing_dev --clean --if-exists -f /tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing cp postgres:/tmp/backup-dev.sql ./backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres rm -f /tmp/backup-dev.sql
+
+# 還原（先停止 API 與 MCP，僅保留 postgres 運作）
+docker compose -f compose.yaml -p daily-briefing cp ./backup-dev.sql postgres:/tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres \
+  psql -v ON_ERROR_STOP=1 -U daily_briefing -d daily_briefing_dev -f /tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres rm -f /tmp/backup-dev.sql
 ```
 
-將 `POSTGRES_PASSWORD` 和 `DATABASE_URL` 裡的示範密碼一起換成同一個本機密碼。資料庫維持 `127.0.0.1:5432` 的 `daily_briefing_dev`，使用者維持 `daily_briefing`。把另一個至少 32 字元的隨機值填入 `BRIEFING_INGEST_TOKEN`。已初始化的資料庫須沿用它目前的密碼。
+Windows PowerShell（UTF-8 安全版）：
 
-之後在 WSL 專案目錄用下面這一條指令啟動。
+```powershell
+# 備份
+docker compose -f compose.yaml -p daily-briefing exec -T postgres `
+  pg_dump -U daily_briefing -d daily_briefing_dev --clean --if-exists -f /tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing cp postgres:/tmp/backup-dev.sql .\backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres rm -f /tmp/backup-dev.sql
+
+# 還原（先停止 API 與 MCP，僅保留 postgres 運作）
+docker compose -f compose.yaml -p daily-briefing cp .\backup-dev.sql postgres:/tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres `
+  psql -v ON_ERROR_STOP=1 -U daily_briefing -d daily_briefing_dev -f /tmp/backup-dev.sql
+docker compose -f compose.yaml -p daily-briefing exec -T postgres rm -f /tmp/backup-dev.sql
+```
+
+#### 純 Docker Compose 版（資料庫 `daily_briefing_local`）
+
+macOS / Linux / WSL（bash）：
 
 ```bash
-npm run local:start
+# 備份
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres \
+  pg_dump -U daily_briefing -d daily_briefing_local --clean --if-exists -f /tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml cp postgres:/tmp/backup-local.sql ./backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres rm -f /tmp/backup-local.sql
+
+# 還原
+docker compose --env-file .env.docker -f compose.local.yaml cp ./backup-local.sql postgres:/tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres \
+  psql -v ON_ERROR_STOP=1 -U daily_briefing -d daily_briefing_local -f /tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres rm -f /tmp/backup-local.sql
 ```
 
-等終端顯示就緒，開啟 [WSL 版網站](http://127.0.0.1:5173/)。終端需保持開啟。若 `5173` 已被占用，可在 `.env` 設定 `DAILY_BRIEFING_WEB_PORT=55173`，再開啟 <http://127.0.0.1:55173/>。
+Windows PowerShell（UTF-8 安全版）：
 
-## 停止服務並保留資料
+```powershell
+# 備份
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres `
+  pg_dump -U daily_briefing -d daily_briefing_local --clean --if-exists -f /tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml cp postgres:/tmp/backup-local.sql .\backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres rm -f /tmp/backup-local.sql
 
-- **Docker Compose**　使用同一組 `--env-file` 和 `-f` 參數，將指令結尾的 `up -d --build --wait` 改成 `down`。
-- **WSL**　在啟動終端按 `Ctrl+C`。若也要停止背景的 PostgreSQL，再執行 `npm run db:down`。
+# 還原
+docker compose --env-file .env.docker -f compose.local.yaml cp .\backup-local.sql postgres:/tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres `
+  psql -v ON_ERROR_STOP=1 -U daily_briefing -d daily_briefing_local -f /tmp/backup-local.sql
+docker compose --env-file .env.docker -f compose.local.yaml exec -T postgres rm -f /tmp/backup-local.sql
+```
 
-這兩種停止方式都會保留各自的 PostgreSQL 資料卷。
+### 完全重置資料庫（不可逆）
+
+> **警告**：加上 `-v` 會永久刪除對應的 PostgreSQL 資料卷，包含所有已發布簡報、收藏、閱讀筆記、問答與設定，**無法復原**。執行前請先完成備份。
+
+```bash
+# 重置開發版／桌面版資料庫（daily_briefing_dev）
+docker compose -f compose.yaml -p daily-briefing down -v
+
+# 重置純 Docker Compose 資料庫（daily_briefing_local）
+docker compose --env-file .env.docker -f compose.local.yaml down -v
+```
 
 ## 常見問題
 
 | 遇到的情況 | 可以先確認什麼 |
 | --- | --- |
-| 網站連不上 | 確認 Docker 正在運作，並開啟你所選版本的網址。Docker Compose 預設是 `5174`，WSL 預設是 `5173`。 |
-| Compose 顯示 `migrate` 為 `Exited (0)` | 代表 migration 已正常完成。這個容器負責一次性的資料庫更新。 |
-| ChatGPT 選不到通道 | 確認 Tunnel 已關聯目前的 ChatGPT workspace，並檢查帳號有 `Tunnels Read + Use` 及新增自訂 MCP 外掛的權限。 |
-| Tunnel 未就緒或無法連到 Tunnel | 在 `/status` 看「本機服務」並重新整理。若仍無法使用，檢查啟動終端的訊息、Tunnel profile 和健康檢查埠。WSL 可用 `tunnel-client doctor --profile daily-briefing-local --explain` 檢查，名稱改成自己的 profile。 |
-| Tunnel 已就緒，ChatGPT 仍無法呼叫工具 | 檢查外掛所選的通道和權限，然後在 ChatGPT 重試唯讀的 `check_briefing_service`。 |
-| 網站一直顯示舊摘要 | 到 `/status` 查看最近執行，並在 ChatGPT 的「已排程」確認任務有觸發、外掛可用且寫入沒有等待核准。 |
+| 網站連不上 | 確認 Docker 正在運作，並開啟對應模式的網址：桌面版 `3000`、開發版 `5173`、純 Docker Compose `5174`。 |
+| Compose 顯示 `migrate` 為 `Exited (0)` | 代表 migration 已正常完成；此容器為一次性遷移任務。 |
+| 排程一直顯示 `no_keywords` | 全新資料庫的關鍵字預設為空，請先到 `/settings` 填入至少一個關鍵字並儲存。 |
+| 閱讀器無法翻譯或問答 | 確認非純 Docker Compose 模式，且本機（或 WSL）已安裝並登入 `agy`（執行 `agy --version` 與 `agy models` 驗證）。 |
+| 語音朗讀首次等待較久或失敗 | 首次朗讀需聯網自 Hugging Face 下載 `onnx-community/Kokoro-82M-v1.0-ONNX` 模型權重並快取；無 WebGPU 時會自動降級至單執行緒瀏覽器 WASM，合成速度會比 WebGPU 慢。 |
+| 開發版與桌面版切換時資料庫密碼失敗 | 兩者共用 `daily_briefing_dev` 資料卷；請依 [Windows 桌面應用程式指南](desktop-app.md) 同步專案 `.env` 與 `%APPDATA%\DailyBriefing\.env` 的密碼。 |
+| Tunnel 未就緒或 ChatGPT 無法呼叫 | 先確認是否使用 ChatGPT 雲端排程（Antigravity 本機直連不需要 Tunnel）。於 `/status` 重新整理檢查，或執行 `tunnel-client doctor --profile daily-briefing-local --explain` 診斷。 |
 
-想了解資料如何從 ChatGPT 到網站，可看 [運作流程圖](architecture/daily-briefing-flow.md)。[README](../README.md) 列有各項指令及開發設定。
+想了解整體系統架構與資料流，請看 [運作流程圖](architecture/daily-briefing-flow.md)。[README](../README.md) 列有各項指令速查與文件導覽。

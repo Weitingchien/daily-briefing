@@ -654,4 +654,113 @@ describe('ResearchReaderPage', () => {
     expect(favoritedButton).toHaveAttribute('aria-pressed', 'true')
     expect(favoriteState).toBe(true)
   })
+
+  it('shows clear guidance when backend speech fallback returns 503 SPEECH_UNAVAILABLE', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === `/api/briefings/${edition.date}`) return Response.json(edition)
+      if (url.endsWith('/annotations')) {
+        return Response.json({
+          notes: '',
+          highlights: [
+            {
+              id: 'hl-speech-unavail',
+              page: 1,
+              color: 'yellow',
+              quote: 'Reinforcement learning improves reasoning.',
+              comment: '',
+              rects: [{ x: 0.1, y: 0.2, width: 0.7, height: 0.03 }],
+            },
+          ],
+          pageNotes: [],
+          updatedAt: '2026-12-08T09:00:00.000Z',
+        })
+      }
+      if (url.endsWith('/speech') && init?.method === 'POST') {
+        return Response.json(
+          { error: { code: 'SPEECH_UNAVAILABLE', message: 'Backend Kokoro unavailable.' } },
+          { status: 503 },
+        )
+      }
+      if (url.endsWith('/pdf')) {
+        return new Response(validPdfBytes, { status: 200, headers: { 'Content-Type': 'application/pdf' } })
+      }
+      return Response.json({ error: { code: 'BRIEFING_NOT_FOUND' } }, { status: 404 })
+    }))
+
+    openReader()
+
+    await user.click(await screen.findByRole('button', { name: '朗讀第 1 頁英文重點' }))
+    expect(await screen.findByText(/瀏覽器 WebGPU／WASM 語音引擎無法初始化，且目前執行環境未啟用後端 CPU 語音備援/)).toBeVisible()
+  })
+
+  it('shows cross-platform agy CLI guidance for TRANSLATE_UNAVAILABLE and QA_UNAVAILABLE', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (url === `/api/briefings/${edition.date}`) return Response.json(edition)
+      if (url.endsWith('/annotations')) {
+        return Response.json({
+          notes: '',
+          highlights: [
+            {
+              id: 'hl-tr-unavail',
+              page: 1,
+              color: 'yellow',
+              quote: 'The Bitter Lesson holds true.',
+              comment: '',
+              rects: [{ x: 0.1, y: 0.2, width: 0.7, height: 0.03 }],
+            },
+          ],
+          pageNotes: [],
+          updatedAt: '2026-12-08T09:00:00.000Z',
+        })
+      }
+      if (url.endsWith('/translate') && init?.method === 'POST') {
+        return Response.json(
+          { error: { code: 'TRANSLATE_UNAVAILABLE', message: 'agy missing' } },
+          { status: 503 },
+        )
+      }
+      if (url.endsWith('/qa') && init?.method === 'POST') {
+        return Response.json(
+          { error: { code: 'QA_UNAVAILABLE', message: 'agy missing' } },
+          { status: 503 },
+        )
+      }
+      if (url.endsWith('/qa')) {
+        return Response.json({
+          conversationId: null,
+          indexedPages: 1,
+          indexedLines: 2,
+          skippedReferences: false,
+          messages: [],
+          updatedAt: null,
+        })
+      }
+      if (url.endsWith('/api/research-qa/models')) {
+        return Response.json({
+          defaultModelId: 'gemini-4-neon',
+          defaultModelLabel: 'Gemini 4 Neon',
+          models: [{ id: 'gemini-4-neon', label: 'Gemini 4 Neon' }],
+        })
+      }
+      if (url.endsWith('/pdf')) {
+        return new Response(validPdfBytes, { status: 200, headers: { 'Content-Type': 'application/pdf' } })
+      }
+      return Response.json({ error: { code: 'BRIEFING_NOT_FOUND' } }, { status: 404 })
+    }))
+
+    openReader()
+
+    expect(await screen.findByText(/The Bitter Lesson holds true\./)).toBeVisible()
+    await user.click(screen.getByRole('button', { name: '翻譯' }))
+    expect(await screen.findByText('本機 agy CLI 無法使用或尚未登入，請先確認本機（或 WSL）的 agy CLI 已安裝並登入。')).toBeVisible()
+
+    await user.click(screen.getByRole('tab', { name: /論文問答/ }))
+    await user.type(await screen.findByLabelText('向這篇論文提問'), 'What is this paper about?')
+    await user.click(screen.getByRole('button', { name: '送出提問' }))
+    expect(await screen.findAllByText('本機 agy CLI 無法使用或尚未登入，請先確認本機（或 WSL）的 agy CLI 已安裝並登入。')).not.toHaveLength(0)
+  })
 })

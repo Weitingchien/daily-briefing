@@ -229,6 +229,12 @@ const errors = {
       message: 'The speech synthesis request does not match the API contract.',
     },
   },
+  speechUnavailable: {
+    error: {
+      code: 'SPEECH_UNAVAILABLE',
+      message: 'Backend Kokoro-82M speech synthesis is unavailable in this environment.',
+    },
+  },
   speechFailed: {
     error: {
       code: 'SPEECH_FAILED',
@@ -1171,6 +1177,10 @@ async function handleResearchSpeech(
     }
 
     const result = await synthesizeSpeech(input)
+    if (result.kind === 'unavailable') {
+      sendJson(response, 503, errors.speechUnavailable)
+      return
+    }
     if (result.kind !== 'ok') {
       sendJson(response, 502, errors.speechFailed)
       return

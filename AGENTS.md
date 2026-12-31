@@ -12,8 +12,8 @@
 
 ## 應用程式約定
 
-- 路由為 `/`、`/research`、`/news`、`/archive`、`/archive/:date`、`/status` 與 `/settings`，由 React Router `BrowserRouter` 管理。
-- 歷史範例集中在 `src/briefings.ts`；版本日期使用 `YYYY-MM-DD`，並以 `Asia/Taipei` 為準。測試不得依賴執行機器的目前日期、locale 或時區。
+- 路由為 `/`、`/research`、`/reading`、`/research/:date/:id/read`、`/news`、`/archive`、`/archive/:date`、`/status` 與 `/settings`，由 React Router `BrowserRouter` 管理。
+- `src/briefings.ts` 僅作為測試用的歷史範例資料（fixture），正式畫面資料一律來自 PostgreSQL API；版本日期使用 `YYYY-MM-DD`，並以 `Asia/Taipei` 為準。測試不得依賴執行機器的目前日期、locale 或時區。
 - 涉及日期邊界、載入、空資料、部分資料、錯誤或未知版本時，補上對應測試。網路行為應使用 fixture／mock，不依賴即時服務。
 - 保持可存取的語意結構、鍵盤操作與清楚的 focus 狀態。
 

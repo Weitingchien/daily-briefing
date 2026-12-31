@@ -290,6 +290,13 @@ test('opens the in-app PDF reader, adds a page note and reading notes, and suppo
     });
   });
 
+  await page.route('https://huggingface.co/**', async (route) => {
+    await route.abort();
+  });
+  await page.route('https://cdn.jsdelivr.net/**', async (route) => {
+    await route.abort();
+  });
+
   await page.route(`**/api/briefings/${edition.date}/research/${paper.id}/speech`, async (route) => {
     await route.fulfill({
       status: 200,
@@ -546,11 +553,11 @@ test('recovers when the latest briefing request is retried', async ({ page }) =>
   expect(attempt).toBe(2);
 });
 
-test('updates local preferences while keeping the ChatGPT schedule boundary explicit', async ({ page }) => {
+test('updates local preferences while keeping the external schedule boundary explicit', async ({ page }) => {
   await page.goto('/settings');
 
   await expect(page.getByRole('heading', { level: 1, name: '本機設定' })).toBeVisible();
-  await expect(page.getByText('儲存不會自動更改 ChatGPT 排程')).toBeVisible();
+  await expect(page.getByText('儲存不會自動更改外部排程')).toBeVisible();
 
   const keywords = page.getByRole('textbox', { name: '關鍵字' });
   await keywords.fill('AI agents\n\n軟體工程 ');
@@ -566,7 +573,7 @@ test('updates local preferences while keeping the ChatGPT schedule boundary expl
 
   await expect(page.getByText('本機設定已儲存。')).toBeVisible();
   await expect(keywords).toHaveValue('AI agents\n軟體工程');
-  const scheduleInstruction = page.getByLabel('ChatGPT 排程更新指令');
+  const scheduleInstruction = page.getByLabel('每日排程指令（適用 Antigravity / ChatGPT）');
   await expect(scheduleInstruction).toHaveValue(/每天 09:30（Asia\/Tokyo）執行。/);
   await expect(scheduleInstruction).toHaveValue(/Asia\/Taipei 的當日日曆日期（YYYY-MM-DD）設定 targetEditionDate/);
   await expect(scheduleInstruction).toHaveValue(/start_briefing_run[\s\S]+publish_briefing[\s\S]+complete_briefing_run/);

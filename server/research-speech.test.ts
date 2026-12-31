@@ -96,6 +96,31 @@ describe('research-speech (Kokoro-82M)', () => {
     expect(attempts).toBe(2)
   })
 
+  it('returns unavailable when kokoro-js is missing from the runtime environment', async () => {
+    const missingCodeError = Object.assign(new Error("Cannot find package 'kokoro-js'"), {
+      code: 'ERR_MODULE_NOT_FOUND',
+    })
+    const synthesizeByCode = createResearchSpeechSynthesizer({
+      env: {},
+      loadEngine: async () => {
+        throw missingCodeError
+      },
+    })
+    expect(await synthesizeByCode({ text: 'Missing dependency.' })).toMatchObject({
+      kind: 'unavailable',
+    })
+
+    const synthesizeByMessage = createResearchSpeechSynthesizer({
+      env: {},
+      loadEngine: async () => {
+        throw new Error("Cannot find package 'kokoro-js' imported from server/research-speech.ts")
+      },
+    })
+    expect(await synthesizeByMessage({ text: 'Missing dependency message.' })).toMatchObject({
+      kind: 'unavailable',
+    })
+  })
+
   it('falls back safely for unknown dtype or voice values', () => {
     expect(resolveKokoroDtype('invalid')).toBe('q8')
     expect(resolveKokoroDtype('q4')).toBe('q4')

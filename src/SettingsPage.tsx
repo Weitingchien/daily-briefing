@@ -103,7 +103,7 @@ function settingsVenues(preferences: BriefingPreferences | null): ConferenceVenu
 function scheduleInstruction(preferences: BriefingPreferences): string {
   const sources = settingsVenues(preferences).map((venue) => `${venue} ${conferenceProceedings[venue]}`).join('、')
   return [
-    '請更新既有的「每日興趣摘要」排程設定，將下列步驟用於之後的每日執行。',
+    '請建立或更新名為「每日興趣摘要」的每日排程，將下列步驟用於之後的每日執行。',
     `- 每天 ${preferences.expectedRunTime}（${preferences.scheduleTimezone}）執行。`,
     '- 每次觸發時，以 Asia/Taipei 的當日日曆日期（YYYY-MM-DD）設定 targetEditionDate，並為這次執行產生一個新的 UUID v4 作為 runId。先呼叫 start_briefing_run，傳入 runId、targetEditionDate 與 trigger: "scheduled"。只有回傳 status: "recorded" 且 run.status: "running" 才繼續。已結案則回報既有結果並停止；無法確認已開始時，回報並停止。',
     '- 進入各主要階段前，先以原 runId 呼叫 update_briefing_run_stage 回報目前階段（依序為 loading_preferences、checking_service、collecting_candidates、checking_sources、publishing），特別是在開始搜尋候選內容前先回報 collecting_candidates。階段回報暫時失敗不中斷主流程，仍須完成後續步驟或結案。',
@@ -380,7 +380,7 @@ export function SettingsPage() {
         <section className="settings-card" aria-labelledby="schedule-heading">
           <div className="settings-section-heading">
             <h2 id="schedule-heading">排程偏好</h2>
-            <p>此處記錄本機期望值，方便 ChatGPT 在執行前讀取。</p>
+            <p>此處記錄本機期望值，供每日排程代理（Antigravity／Gemini 或 ChatGPT）在執行前讀取。</p>
           </div>
           <div className="schedule-fields">
             <div className="form-field">
@@ -425,13 +425,13 @@ export function SettingsPage() {
           <aside className="schedule-notice" aria-labelledby="schedule-notice-heading">
             <Clock3 size={20} aria-hidden="true" />
             <div>
-              <h3 id="schedule-notice-heading">儲存不會自動更改 ChatGPT 排程</h3>
-              <p>實際觸發時間仍由 ChatGPT Scheduled Task 管理。請將下方指令貼到既有排程的聊天室以套用新版執行流程、時間或時區。</p>
+              <h3 id="schedule-notice-heading">儲存不會自動更改外部排程</h3>
+              <p>實際觸發時間仍由外部排程（Antigravity Automation 或 ChatGPT Scheduled Task）管理。請將下方指令貼到排程設定以套用新版執行流程、時間或時區。</p>
             </div>
           </aside>
 
           <div className="schedule-instruction">
-            <label htmlFor="schedule-instruction">ChatGPT 排程更新指令</label>
+            <label htmlFor="schedule-instruction">每日排程指令（適用 Antigravity / ChatGPT）</label>
             <textarea id="schedule-instruction" rows={8} value={instruction} readOnly />
             <div className="copy-row">
               <button

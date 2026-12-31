@@ -1,9 +1,15 @@
+import { env as transformersEnv } from '@huggingface/transformers'
 import { KokoroTTS } from 'kokoro-js'
 
-import { concatenateWavBuffers, splitSpeechChunks } from '../shared/speech-chunks'
-
-const MODEL_ID = 'onnx-community/Kokoro-82M-v1.0-ONNX'
-const DEFAULT_VOICE = 'af_heart'
+import {
+  BrowserSpeechUnavailableError,
+  createKokoroWorkerEngine,
+} from './kokoro-speech-engine'
+import type {
+  KokoroBrowserBackend,
+  KokoroLoadModelOptions,
+  KokoroSynthesizerModel,
+} from './kokoro-speech-engine'
 
 export interface KokoroWorkerRequest {
   id: number
@@ -14,9 +20,20 @@ export interface KokoroWorkerRequest {
 }
 
 export type KokoroWorkerResponse =
-  | { id: number; type: 'progress'; status: 'downloading' | 'loading' | 'generating'; progress?: number }
-  | { id: number; type: 'result'; wavBuffer: ArrayBuffer }
-  | { id: number; type: 'error'; code: 'WEBGPU_UNAVAILABLE' | 'WEBGPU_FAILED'; message: string }
+  | {
+    id: number
+    type: 'progress'
+    status: 'downloading' | 'loading' | 'generating'
+    progress?: number
+    backend?: KokoroBrowserBackend
+  }
+  | { id: number; type: 'result'; wavBuffer: ArrayBuffer; backend?: KokoroBrowserBackend }
+  | {
+    id: number
+    type: 'error'
+    code: 'WEBGPU_UNAVAILABLE' | 'WEBGPU_FAILED' | 'SPEECH_UNAVAILABLE' | 'SPEECH_FAILED'
+    message: string
+  }
 
 interface NavigatorWithGpu extends Navigator {
   gpu?: {
@@ -31,9 +48,6 @@ interface DedicatedWorkerScopeLike {
 
 const workerScope = self as unknown as DedicatedWorkerScopeLike
 
-let enginePromise: Promise<KokoroTTS> | null = null
-let activeRequestId = 0
-
 async function hasWebGpuAdapter(): Promise<boolean> {
   const gpu = (navigator as NavigatorWithGpu).gpu
   if (!gpu || typeof gpu.requestAdapter !== 'function') return false
@@ -45,115 +59,73 @@ async function hasWebGpuAdapter(): Promise<boolean> {
   }
 }
 
-function getEngine(): Promise<KokoroTTS> {
-  if (!enginePromise) {
-    enginePromise = KokoroTTS.from_pretrained(MODEL_ID, {
-      dtype: 'fp32',
-      device: 'webgpu',
-      progress_callback: (info) => {
-        if (!activeRequestId) return
-        if (info.status === 'progress' && typeof info.progress === 'number') {
-          const message: KokoroWorkerResponse = {
-            id: activeRequestId,
-            type: 'progress',
-            status: 'downloading',
-            progress: Math.max(0, Math.min(100, Math.round(info.progress))),
-          }
-          workerScope.postMessage(message)
-        } else if (info.status === 'ready') {
-          const message: KokoroWorkerResponse = {
-            id: activeRequestId,
-            type: 'progress',
-            status: 'loading',
-          }
-          workerScope.postMessage(message)
-        }
-      },
-    }).catch((error: unknown) => {
-      enginePromise = null
-      throw error
-    })
-  }
-  return enginePromise
+function hasWebAssembly(): boolean {
+  return typeof WebAssembly === 'object' && typeof WebAssembly.instantiate === 'function'
 }
+
+function configureSingleThreadedWasm(): void {
+  const wasmEnv = transformersEnv.backends?.onnx?.wasm
+  if (!wasmEnv) return
+  wasmEnv.numThreads = 1
+  wasmEnv.proxy = false
+  if (import.meta.env.PROD) {
+    // Production builds emit ort-wasm-simd-threaded.jsep-*.wasm into dist/assets/ and
+    // bundle the JSEP JS glue inside this worker. Clearing the jsDelivr default lets
+    // onnxruntime-web load the same-origin .wasm asset directly via instantiateStreaming.
+    wasmEnv.wasmPaths = undefined
+  }
+}
+
+const speechEngine = createKokoroWorkerEngine({
+  hasWebGpuAdapter,
+  hasWebAssembly,
+  configureSingleThreadedWasm,
+  loadModel: (modelId, options: KokoroLoadModelOptions) => (
+    KokoroTTS.from_pretrained(modelId, {
+      dtype: options.dtype,
+      device: options.device,
+      progress_callback: options.progress_callback,
+    }) as Promise<KokoroSynthesizerModel>
+  ),
+})
 
 workerScope.onmessage = async (event: MessageEvent<KokoroWorkerRequest>) => {
   const request = event.data
   if (!request || request.type !== 'synthesize') return
 
-  activeRequestId = request.id
   try {
-    if (!enginePromise) {
-      const supported = await hasWebGpuAdapter()
-      if (!supported) {
-        const unavailable: KokoroWorkerResponse = {
+    const { wavBuffer, backend } = await speechEngine.synthesize(
+      {
+        text: request.text,
+        voice: request.voice,
+        speed: request.speed,
+      },
+      (progress) => {
+        const message: KokoroWorkerResponse = {
           id: request.id,
-          type: 'error',
-          code: 'WEBGPU_UNAVAILABLE',
-          message: 'WebGPU adapter is unavailable in this browser.',
+          type: 'progress',
+          status: progress.status,
+          progress: progress.progress,
+          backend: progress.backend,
         }
-        workerScope.postMessage(unavailable)
-        return
-      }
-      const loadingMsg: KokoroWorkerResponse = {
-        id: request.id,
-        type: 'progress',
-        status: 'loading',
-      }
-      workerScope.postMessage(loadingMsg)
-    }
-
-    const engine = await getEngine()
-    const generatingMsg: KokoroWorkerResponse = {
-      id: request.id,
-      type: 'progress',
-      status: 'generating',
-    }
-    workerScope.postMessage(generatingMsg)
-
-    const voice = (request.voice && Object.hasOwn(engine.voices, request.voice)
-      ? request.voice
-      : DEFAULT_VOICE) as keyof typeof engine.voices
-    const speed = typeof request.speed === 'number' && Number.isFinite(request.speed)
-      ? Math.max(0.5, Math.min(2, request.speed))
-      : 1
-
-    const chunks = splitSpeechChunks(request.text)
-    if (chunks.length === 0) {
-      throw new Error('No speakable text provided.')
-    }
-
-    const segmentWavs: Uint8Array[] = []
-    for (const chunk of chunks) {
-      const audio = await engine.generate(chunk.text, { voice, speed })
-      const rawWav = audio.toWav()
-      segmentWavs.push(rawWav instanceof Uint8Array ? rawWav : new Uint8Array(rawWav))
-    }
-
-    const combined = concatenateWavBuffers(
-      segmentWavs,
-      chunks.map((chunk) => chunk.pauseMsAfter),
+        workerScope.postMessage(message)
+      },
     )
-    const copy = new Uint8Array(combined.byteLength)
-    copy.set(combined)
 
     const response: KokoroWorkerResponse = {
       id: request.id,
       type: 'result',
-      wavBuffer: copy.buffer,
+      wavBuffer,
+      backend,
     }
-    workerScope.postMessage(response, [copy.buffer])
+    workerScope.postMessage(response, [wavBuffer])
   } catch (error) {
     const failed: KokoroWorkerResponse = {
       id: request.id,
       type: 'error',
-      code: 'WEBGPU_FAILED',
-      message: error instanceof Error ? error.message : 'WebGPU Kokoro synthesis failed.',
+      code: error instanceof BrowserSpeechUnavailableError ? 'SPEECH_UNAVAILABLE' : 'SPEECH_FAILED',
+      message: error instanceof Error ? error.message : 'Browser Kokoro speech synthesis failed.',
     }
     workerScope.postMessage(failed)
-  } finally {
-    if (activeRequestId === request.id) {
-      activeRequestId = 0
-    }
   }
 }

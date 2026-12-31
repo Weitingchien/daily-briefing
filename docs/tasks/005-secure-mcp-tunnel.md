@@ -1,5 +1,7 @@
 # 005：Secure MCP Tunnel 相容性
 
+> **歷史設計紀錄**：本文件為早期開發階段（001–008）的規格紀錄，僅供了解開發脈絡參考。現行系統架構、API、MCP 工具與操作契約請以 [技術參考](../reference.md) 為準。
+
 ## 目標
 
 讓經人工建立的 OpenAI Secure MCP Tunnel 能把 ChatGPT 的 MCP 請求安全轉送到既有 loopback endpoint，同時維持 API、PostgreSQL listener 與憑證只存在本機。MCP request、tool input 與 result 仍會經 OpenAI Tunnel 傳輸。
