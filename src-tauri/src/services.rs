@@ -1,6 +1,8 @@
-// 引入標準函式庫：子行程管理、執行緒休眠、時間與同步互斥鎖
+// 引入標準函式庫：子行程管理、網路埠偵測、執行緒休眠、時間與同步互斥鎖
+use std::env;
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -193,18 +195,32 @@ impl ServiceRuntime {
         on_progress("正在確認資料庫結構（Migrations）…", "確保所有資料表為最新版本。");
         run_database_migrations(&cfg)?;
 
-        // 階段 5：確認 3000 與 8787 未被其他不相容終端機行程占用
+        // 階段 5：確認 API 與 MCP 連接埠未被其他 Daily Briefing 實例或其他本機程式占用
         let api_health_url = format!("{}/api/health", cfg.web_url());
         if check_api_health(&api_health_url) {
             return Err(format!(
-                "偵測到連接埠 {} 已有另一個 Daily Briefing 服務正在執行（可能是 WSL 終端機的 npm run local:start）。請先停止終端機服務後再點「重新檢查並啟動」。",
+                "偵測到連接埠 {} 已有另一個 Daily Briefing 服務正在執行（例如終端機中的 npm run local:start）。請先停止該服務後再點「重新檢查並啟動」。",
                 cfg.api_port
+            ));
+        }
+        if !is_loopback_port_available(cfg.api_port) {
+            return Err(format!(
+                "連接埠 {} 已被本機其他程式占用，請關閉該程式或於 {} 修改 API_PORT 後再重試。",
+                cfg.api_port,
+                cfg.env_file.display()
             ));
         }
         if check_mcp_health(&cfg.mcp_url()) {
             return Err(format!(
-                "偵測到 MCP 連接埠 {} 已被其他行程占用。請先關閉該行程後再重試。",
+                "偵測到 MCP 連接埠 {} 已有另一個 Daily Briefing MCP 服務正在執行（例如終端機中的 npm run local:start）。請先停止該服務後再點「重新檢查並啟動」。",
                 cfg.mcp_port
+            ));
+        }
+        if !is_loopback_port_available(cfg.mcp_port) {
+            return Err(format!(
+                "連接埠 {} 已被本機其他程式占用，請關閉該程式或於 {} 修改 MCP_PORT 後再重試。",
+                cfg.mcp_port,
+                cfg.env_file.display()
             ));
         }
 
@@ -226,8 +242,11 @@ impl ServiceRuntime {
 
         wait_until_ready(
             || check_api_health(&api_health_url),
+            || poll_child_exit(&self.managed, true),
             Duration::from_secs(SERVICE_READY_TIMEOUT_SECS),
+            "本機 API 伺服器",
             "本機 API 伺服器啟動逾時，請檢查資料庫密碼與設定檔是否一致。",
+            &cfg.env_file,
         )?;
 
         // 階段 7：啟動本機 MCP 伺服器（127.0.0.1:8787/mcp，供 Antigravity 每日排程連線）
@@ -242,8 +261,11 @@ impl ServiceRuntime {
 
         wait_until_ready(
             || check_mcp_health(&cfg.mcp_url()),
+            || poll_child_exit(&self.managed, false),
             Duration::from_secs(SERVICE_READY_TIMEOUT_SECS),
+            "本機 MCP 伺服器",
             "本機 MCP 伺服器啟動逾時，請重新啟動背景服務。",
+            &cfg.env_file,
         )?;
 
         Ok(cfg)
@@ -340,6 +362,12 @@ fn spawn_api_server(cfg: &DesktopConfig) -> Result<Child, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    for (key, value) in &cfg.api_optional_env {
+        if config::should_apply_dotenv_optional_var(env::var_os(key).as_deref()) {
+            cmd.env(key, value);
+        }
+    }
+
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
@@ -359,11 +387,39 @@ fn spawn_mcp_server(cfg: &DesktopConfig) -> Result<Child, String> {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
 
+    for (key, value) in &cfg.mcp_optional_env {
+        if config::should_apply_dotenv_optional_var(env::var_os(key).as_deref()) {
+            cmd.env(key, value);
+        }
+    }
+
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 
     cmd.spawn()
         .map_err(|err| format!("無法啟動本機 MCP 伺服器：{err}"))
+}
+
+/// 雙重偵測 `127.0.0.1:<port>` 是否空閒：
+/// 1) 先透過 `TcpStream::connect_timeout`（200ms）攔截已監聽 `0.0.0.0:<port>` 或 `127.0.0.1:<port>` 的程式
+/// 2) 再以 `TcpListener::bind` 檢查是否可實際綁定
+pub fn is_loopback_port_available(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+        return false;
+    }
+    TcpListener::bind(addr).is_ok()
+}
+
+/// 非阻塞檢查受控子行程是否已提早退出
+fn poll_child_exit(managed: &Mutex<ManagedProcesses>, is_api: bool) -> Option<ExitStatus> {
+    let mut guard = managed.lock().ok()?;
+    let child = if is_api {
+        guard.api_child.as_mut()?
+    } else {
+        guard.mcp_child.as_mut()?
+    };
+    child.try_wait().ok().flatten()
 }
 
 /// 輪詢本機 API 健康端點：必須回傳 HTTP 200 且 JSON 內 `status == "ok"` 與 `database == "ok"`
@@ -400,15 +456,33 @@ pub fn check_mcp_health(url: &str) -> bool {
     }
 }
 
-/// 通用輪詢等待函式：每 300ms 檢查一次直到條件成立或逾時
-fn wait_until_ready<F>(check: F, timeout: Duration, timeout_message: &str) -> Result<(), String>
+/// 通用輪詢等待函式：每 300ms 檢查一次健康狀態；若子行程提早退出則立刻中止等待並回報退出碼
+fn wait_until_ready<F, C>(
+    check: F,
+    mut check_child_exited: C,
+    timeout: Duration,
+    service_label: &str,
+    timeout_message: &str,
+    env_file: &Path,
+) -> Result<(), String>
 where
     F: Fn() -> bool,
+    C: FnMut() -> Option<ExitStatus>,
 {
     let started = Instant::now();
     while started.elapsed() < timeout {
         if check() {
             return Ok(());
+        }
+        if let Some(status) = check_child_exited() {
+            let code_text = status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "未知".to_string());
+            return Err(format!(
+                "{service_label}在就緒前異常結束（退出碼：{code_text}）。請檢查 {} 中的資料庫密碼與設定，或確認連接埠未被其他程式占用。",
+                env_file.display()
+            ));
         }
         thread::sleep(Duration::from_millis(300));
     }
@@ -494,5 +568,61 @@ mod tests {
         });
         assert!(check_mcp_health(&format!("http://{mcp_addr}/mcp")));
         mcp_thread.join().expect("MCP 模擬執行緒應結束");
+    }
+
+    #[test]
+    fn detects_loopback_and_wildcard_port_occupancy_and_free_ports() {
+        // 0.0.0.0 監聽器應被 connect_timeout 偵測為不可用
+        let wildcard_listener = TcpListener::bind("0.0.0.0:0").expect("應可綁定 0.0.0.0 測試埠");
+        let wildcard_port = wildcard_listener.local_addr().expect("應可取得位址").port();
+        assert!(!is_loopback_port_available(wildcard_port));
+        drop(wildcard_listener);
+
+        // 127.0.0.1 非 Daily Briefing 監聽器應判定為不可用
+        let loopback_listener = TcpListener::bind("127.0.0.1:0").expect("應可綁定 127.0.0.1 測試埠");
+        let loopback_port = loopback_listener.local_addr().expect("應可取得位址").port();
+        assert!(!is_loopback_port_available(loopback_port));
+
+        // 釋放後應判定為可用
+        drop(loopback_listener);
+        assert!(is_loopback_port_available(loopback_port));
+    }
+
+    #[test]
+    fn aborts_wait_immediately_when_child_process_exits_early() {
+        let mut child = if cfg!(windows) {
+            let mut cmd = Command::new("cmd");
+            cmd.args(["/C", "exit", "7"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null());
+            cmd.spawn().expect("應可啟動提早退出的 Windows 測試子行程")
+        } else {
+            Command::new("sh")
+                .args(["-c", "exit 7"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("應可啟動提早退出的測試子行程")
+        };
+
+        let started = Instant::now();
+        let result = wait_until_ready(
+            || false,
+            || child.try_wait().ok().flatten(),
+            Duration::from_secs(10),
+            "本機 API 伺服器",
+            "啟動逾時",
+            Path::new("C:\\Users\\demo\\AppData\\Roaming\\DailyBriefing\\.env"),
+        );
+
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_secs(2),
+            "子行程早退應於 2 秒內立即中止等待，實際耗時：{elapsed:?}"
+        );
+        let err = result.expect_err("提早退出的子行程應回傳錯誤");
+        assert!(err.contains("退出碼：7"), "錯誤訊息應包含退出碼：{err}");
     }
 }

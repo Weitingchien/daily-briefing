@@ -1,5 +1,7 @@
 # PostgreSQL／API 第一階段
 
+> **歷史設計紀錄**：本文件為早期開發階段（001–008）的規格紀錄，僅供了解開發脈絡參考。現行系統架構、API、MCP 工具與操作契約請以 [技術參考](../reference.md) 為準。
+
 ## 目標
 
 建立可連線 PostgreSQL 的 Node.js TypeScript API，讓前端可以讀取最新一期 Daily Briefing。

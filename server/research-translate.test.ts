@@ -111,7 +111,11 @@ describe('research-translate', () => {
         spawnErrorCode: 'ENOENT',
       }),
     })
-    expect((await unavailable(samplePaper, { quote: 'Hello world.' })).kind).toBe('unavailable')
+    const unavailableResult = await unavailable(samplePaper, { quote: 'Hello world.' })
+    expect(unavailableResult).toEqual({
+      kind: 'unavailable',
+      reason: '找不到 agy CLI，請確認已於本機安裝並登入 Antigravity CLI（Windows 亦支援透過 WSL 安裝）。',
+    })
 
     const timedOut = createResearchQuoteTranslator({
       bin: '/mock/agy',

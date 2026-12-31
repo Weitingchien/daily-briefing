@@ -24,7 +24,11 @@ import type {
 import type { Database } from './database.ts'
 import { getPublishedEditionByDate } from './repository.ts'
 import { resolveAgyInvocation } from './research-translate.ts'
-import type { TranslateCommandResult, TranslateCommandRunner } from './research-translate.ts'
+import type {
+  ResolveAgyInvocationOptions,
+  TranslateCommandResult,
+  TranslateCommandRunner,
+} from './research-translate.ts'
 
 export type ResearchQaAnswerResult =
   | {
@@ -72,6 +76,7 @@ export interface ResearchQaModelCatalogOptions {
   env?: NodeJS.ProcessEnv
   runCommand?: TranslateCommandRunner
   settingsPath?: string
+  resolveInvocationOptions?: ResolveAgyInvocationOptions
 }
 
 const defaultTimeoutMs = 120_000
@@ -120,13 +125,9 @@ export function parseAgyModelsOutput(stdout: string): ResearchQaModelOption[] {
   return Array.from(byBaseId.values())
 }
 
-function readAgySettingsDefaultModel(env: NodeJS.ProcessEnv, settingsPath?: string): string | null {
-  const homeDir = env.HOME?.trim() || os.homedir()
-  const targetPath = settingsPath ?? (homeDir ? path.join(homeDir, '.gemini', 'antigravity-cli', 'settings.json') : '')
-  if (!targetPath) return null
+export function parseAgySettingsDefaultModel(raw: string): string | null {
   try {
-    const raw = fs.readFileSync(targetPath, 'utf8')
-    const parsed = JSON.parse(raw) as unknown
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/, '')) as unknown
     if (!isRecord(parsed)) return null
     const candidate = typeof parsed.model === 'string'
       ? parsed.model.trim()
@@ -134,6 +135,17 @@ function readAgySettingsDefaultModel(env: NodeJS.ProcessEnv, settingsPath?: stri
         ? parsed.defaultModel.trim()
         : ''
     return candidate && modelIdLinePattern.test(candidate) ? candidate : null
+  } catch {
+    return null
+  }
+}
+
+function readAgySettingsDefaultModel(env: NodeJS.ProcessEnv, settingsPath?: string): string | null {
+  const homeDir = env.HOME?.trim() || env.USERPROFILE?.trim() || os.homedir()
+  const targetPath = settingsPath ?? (homeDir ? path.join(homeDir, '.gemini', 'antigravity-cli', 'settings.json') : '')
+  if (!targetPath) return null
+  try {
+    return parseAgySettingsDefaultModel(fs.readFileSync(targetPath, 'utf8'))
   } catch {
     return null
   }
@@ -193,13 +205,12 @@ export function createResearchQaModelCatalog(
       return cached.value
     }
 
-    const invocation = resolveAgyInvocation(options.bin, env)
+    const invocation = resolveAgyInvocation(options.bin, env, options.resolveInvocationOptions)
     const configuredEnvModel = options.model?.trim()
       || env.BRIEFING_QA_MODEL?.trim()
       || env.BRIEFING_TRANSLATE_MODEL?.trim()
       || null
-    const settingsModel = configuredEnvModel ? null : readAgySettingsDefaultModel(env, options.settingsPath)
-    const configuredModel = configuredEnvModel ?? settingsModel
+    const hostSettingsModel = configuredEnvModel ? null : readAgySettingsDefaultModel(env, options.settingsPath)
 
     let models: ResearchQaModelOption[] = []
     try {
@@ -213,6 +224,30 @@ export function createResearchQaModelCatalog(
     } catch {
       models = []
     }
+
+    let wslSettingsModel: string | null = null
+    if (
+      !configuredEnvModel
+      && !hostSettingsModel
+      && models.length > 0
+      && invocation.command === 'wsl.exe'
+      && options.settingsPath === undefined
+    ) {
+      try {
+        const wslSettingsResult = await runner(
+          'wsl.exe',
+          ['--cd', '/tmp', '-e', 'sh', '-lc', 'cat "$HOME/.gemini/antigravity-cli/settings.json" 2>/dev/null'],
+          { cwd: os.tmpdir(), timeoutMs: Math.min(timeoutMs, 5_000) },
+        )
+        if (!wslSettingsResult.timedOut && wslSettingsResult.exitCode === 0) {
+          wslSettingsModel = parseAgySettingsDefaultModel(wslSettingsResult.stdout)
+        }
+      } catch {
+        wslSettingsModel = null
+      }
+    }
+
+    const configuredModel = configuredEnvModel ?? hostSettingsModel ?? wslSettingsModel
 
     let defaultModelId: string | null = null
     let defaultModelLabel = '跟隨 agy 目前預設'
@@ -532,7 +567,7 @@ export function createResearchQuestionAnswerer(
     })
 
     if (result.spawnErrorCode === 'ENOENT') {
-      return { kind: 'unavailable', reason: '找不到 agy CLI，請確認已在 WSL 安裝並登入 Antigravity CLI。' }
+      return { kind: 'unavailable', reason: '找不到 agy CLI，請確認已於本機安裝並登入 Antigravity CLI（Windows 亦支援透過 WSL 安裝）。' }
     }
     if (result.timedOut) {
       return { kind: 'timeout', reason: '論文問答逾時，建議調低推理強度（例如改用 low）或稍後再試。' }

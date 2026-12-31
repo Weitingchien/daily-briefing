@@ -1,3 +1,4 @@
+import type { KokoroBrowserBackend } from './kokoro-speech-engine'
 import type {
   KokoroWorkerRequest,
   KokoroWorkerResponse,
@@ -6,6 +7,7 @@ import type {
 export interface WebGpuSpeechProgress {
   status: 'downloading' | 'loading' | 'generating'
   progress?: number
+  backend?: KokoroBrowserBackend
 }
 
 export interface WebGpuSpeechOptions {
@@ -38,6 +40,7 @@ export interface KokoroWebGpuWorkerLike {
 
 export function createKokoroWebGpuClient(dependencies?: {
   hasWebGpu?: () => Promise<boolean>
+  hasWebAssembly?: () => boolean
   createWorker?: () => KokoroWebGpuWorkerLike
 }) {
   let worker: KokoroWebGpuWorkerLike | null = null
@@ -56,6 +59,13 @@ export function createKokoroWebGpuClient(dependencies?: {
       return false
     }
   })
+
+  const checkWebAssembly = dependencies?.hasWebAssembly ?? (() => (
+    typeof window !== 'undefined'
+    && typeof Worker !== 'undefined'
+    && typeof WebAssembly === 'object'
+    && typeof WebAssembly.instantiate === 'function'
+  ))
 
   const makeWorker: () => KokoroWebGpuWorkerLike = dependencies?.createWorker ?? (() => (
     new Worker(new URL('./kokoro-speech.worker.ts', import.meta.url), { type: 'module' })
@@ -84,7 +94,11 @@ export function createKokoroWebGpuClient(dependencies?: {
         if (!entry) return
 
         if (message.type === 'progress') {
-          entry.onProgress?.({ status: message.status, progress: message.progress })
+          entry.onProgress?.({
+            status: message.status,
+            progress: message.progress,
+            backend: message.backend,
+          })
           return
         }
 
@@ -98,7 +112,7 @@ export function createKokoroWebGpuClient(dependencies?: {
           return
         }
 
-        if (message.code === 'WEBGPU_UNAVAILABLE') {
+        if (message.code === 'WEBGPU_UNAVAILABLE' || message.code === 'SPEECH_UNAVAILABLE') {
           unavailable = true
           created.terminate()
           if (worker === created) worker = null
@@ -124,9 +138,11 @@ export function createKokoroWebGpuClient(dependencies?: {
   async function synthesize(options: WebGpuSpeechOptions): Promise<Blob | null> {
     if (unavailable || options.signal?.aborted) return null
 
-    const supported = await checkWebGpu()
-    if (!supported || options.signal?.aborted) {
-      if (!supported) unavailable = true
+    const webGpuSupported = await checkWebGpu()
+    if (options.signal?.aborted) return null
+    const supported = webGpuSupported || checkWebAssembly()
+    if (!supported) {
+      unavailable = true
       return null
     }
 

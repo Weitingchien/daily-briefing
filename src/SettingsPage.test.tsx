@@ -96,14 +96,15 @@ describe('local briefing settings', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(initialPreferences)))
     openSettings()
 
-    expect(await screen.findByText('儲存不會自動更改 ChatGPT 排程')).toBeVisible()
+    expect(await screen.findByText('儲存不會自動更改外部排程')).toBeVisible()
     expect(screen.getByRole('checkbox', { name: 'AAAI' })).toBeEnabled()
-    expect(screen.getByText(/實際觸發時間仍由 ChatGPT Scheduled Task 管理/)).toBeVisible()
+    expect(screen.getByText(/實際觸發時間仍由外部排程（Antigravity Automation 或 ChatGPT Scheduled Task）管理/)).toBeVisible()
     expect(screen.getByText(/去重或沒有合適候選時，實際收錄可以更少，不會使用舊內容補滿/)).toBeVisible()
     await user.click(screen.getByRole('button', { name: '複製指令' }))
 
-    const { value: instruction } = screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement
+    const { value: instruction } = screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement
     expect(writeText).toHaveBeenCalledWith(instruction)
+    expect(instruction).toContain('請建立或更新名為「每日興趣摘要」的每日排程，將下列步驟用於之後的每日執行。')
     expect(instruction).toContain('每天 08:00（Asia/Taipei）執行。')
     expect(instruction).toMatch(/start_briefing_run[\s\S]+update_briefing_run_stage[\s\S]+get_briefing_preferences[\s\S]+check_briefing_service[\s\S]+check_briefing_sources[\s\S]+publish_briefing/)
     expect(instruction).toContain('collecting_candidates')
@@ -162,18 +163,18 @@ describe('local briefing settings', () => {
     expect(screen.queryByText('已複製到剪貼簿。')).not.toBeInTheDocument()
     expect(screen.getByText('請先儲存變更，再複製排程指令。')).toBeVisible()
     expect(screen.getByRole('button', { name: '複製指令' })).toBeDisabled()
-    expect((screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement).value)
+    expect((screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement).value)
       .toContain('每天 08:00（Asia/Taipei）執行。')
-    expect((screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement).value)
+    expect((screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement).value)
       .toContain('conferencePublishLimits 為各會議獨立的硬上限')
 
     await user.click(screen.getByRole('button', { name: '儲存本機設定' }))
 
     expect(await screen.findByText('本機設定已儲存。')).toBeVisible()
     expect(screen.getByRole('button', { name: '複製指令' })).toBeEnabled()
-    expect((screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement).value)
+    expect((screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement).value)
       .toContain('每天 09:30（Asia/Taipei）執行。')
-    expect((screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement).value)
+    expect((screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement).value)
       .toContain('researchCandidateLimit 與 newsCandidateLimit')
   })
 
@@ -346,7 +347,7 @@ describe('local briefing settings', () => {
     openSettings()
 
     const aaai = await screen.findByRole('checkbox', { name: 'AAAI' })
-    const instruction = screen.getByLabelText('ChatGPT 排程更新指令') as HTMLTextAreaElement
+    const instruction = screen.getByLabelText('每日排程指令（適用 Antigravity / ChatGPT）') as HTMLTextAreaElement
     expect(aaai).toBeChecked()
     expect(instruction.value).toContain('AAAI')
     expect(screen.queryByRole('checkbox', { name: 'EMNLP' })).not.toBeInTheDocument()

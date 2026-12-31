@@ -4,6 +4,7 @@
 /playwright-report/
 /.env*
 !/.env.example
+!/.env.docker.example
 *.tsbuildinfo
 debug.log
 *.log

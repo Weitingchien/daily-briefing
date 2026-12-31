@@ -25,17 +25,17 @@
   "research": [
     {
       "id": "example-research",
-      "title": "研究摘要範例",
-      "originalTitle": "Example Research Briefing",
-      "source": "Example Research Source",
-      "publishedOn": "2026-11-26",
-      "url": "https://example.com/research",
+      "title": "DeepSeek-R1：用強化學習推進推理能力（範例簡報）",
+      "originalTitle": "DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning",
+      "source": "arXiv",
+      "publishedOn": "2025-01-22",
+      "url": "https://arxiv.org/abs/2501.12948",
       "category": "預印本",
-      "summary": "這是一份符合寫入契約的研究摘要。",
+      "summary": "示範符合寫入契約的公開 arXiv 論文摘要，灌入後可直接在站內 PDF 閱讀器測試自動載入論文 PDF。",
       "problem": "簡短摘要往往省略背景痛點，讓讀者難以判斷研究動機。",
-      "method": "在研究卡片結構中加入解決問題與提出方法兩個獨立欄位。",
-      "finding": "結構化資料可在寫入前完整驗證。",
-      "limitation": "此資料只供本機手動驗證。"
+      "method": "在研究卡片結構中加入解決問題與提出方法兩個獨立欄位，並連結公開 arXiv 論文供站內閱讀器代理載入。",
+      "finding": "結構化資料可在寫入前完整驗證，且支援白名單公開學術來源的 PDF 閱讀與標註。",
+      "limitation": "此檔案僅供本機手動驗證與開箱體驗，不代表每日自動排程產出。"
     }
   ],
   "news": [

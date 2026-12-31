@@ -1,5 +1,7 @@
 # 004：本機 MCP 原型
 
+> **歷史設計紀錄**：本文件為早期開發階段（001–008）的規格紀錄，僅供了解開發脈絡參考。現行系統架構、API、MCP 工具與操作契約請以 [技術參考](../reference.md) 為準。
+
 ## 目標
 
 建立只監聽 loopback 的 Streamable HTTP MCP adapter，讓本機 MCP client 能檢查 Daily Briefing API，並透過既有寫入 API 發布完整 `Edition`。MCP 不直接連 PostgreSQL，也不建立第二套資料驗證或寫入規則。

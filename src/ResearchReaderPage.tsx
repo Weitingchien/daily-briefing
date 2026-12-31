@@ -174,15 +174,19 @@ function createAnnotationId(): string {
 }
 
 function describeWebGpuSpeechProgress(progress: WebGpuSpeechProgress): string {
+  const isWasm = progress.backend === 'wasm'
+  const engineLabel = isWasm ? 'Kokoro-82M (瀏覽器 WASM)' : 'Kokoro-82M (WebGPU)'
   switch (progress.status) {
     case 'downloading':
       return typeof progress.progress === 'number'
-        ? `Kokoro-82M (WebGPU) 首次下載模型中（${progress.progress}%）…`
-        : 'Kokoro-82M (WebGPU) 首次下載模型中…'
+        ? `${engineLabel} 首次下載模型中（${progress.progress}%）…`
+        : `${engineLabel} 首次下載模型中…`
     case 'loading':
-      return 'Kokoro-82M (WebGPU) 載入顯示卡記憶體中…'
+      return isWasm
+        ? 'Kokoro-82M (瀏覽器 WASM) 載入模型中…'
+        : 'Kokoro-82M (WebGPU) 載入顯示卡記憶體中…'
     case 'generating':
-      return 'Kokoro-82M (WebGPU) 語音合成中…'
+      return `${engineLabel} 語音合成中…`
   }
 }
 
@@ -190,7 +194,7 @@ function describeQaError(error: unknown): string {
   if (error instanceof BriefingApiError) {
     switch (error.code) {
       case 'QA_UNAVAILABLE':
-        return '本機 agy CLI 無法使用或尚未登入，請先於 WSL 確認 agy 狀態。'
+        return '本機 agy CLI 無法使用或尚未登入，請先確認本機（或 WSL）的 agy CLI 已安裝並登入。'
       case 'QA_TIMEOUT':
         return '論文問答逾時，建議將推理強度調整為「低 (low)」後再試。'
       case 'QA_DOCUMENT_REQUIRED':
@@ -214,7 +218,7 @@ function describeTranslationError(error: unknown): string {
   if (error instanceof BriefingApiError) {
     switch (error.code) {
       case 'TRANSLATE_UNAVAILABLE':
-        return '本機 agy CLI 無法使用或尚未登入，請先於 WSL 確認 agy 狀態。'
+        return '本機 agy CLI 無法使用或尚未登入，請先確認本機（或 WSL）的 agy CLI 已安裝並登入。'
       case 'TRANSLATE_TIMEOUT':
         return '翻譯逾時，請稍後再試一次。'
       case 'NETWORK_ERROR':
@@ -1455,7 +1459,9 @@ export function ResearchReaderPage() {
           ...prev,
           [highlight.id]: error instanceof BriefingApiError && error.code === 'NETWORK_ERROR'
             ? '無法連線至本機語音服務，請確認服務正在執行。'
-            : 'Kokoro-82M 語音產生失敗，請稍後再試。',
+            : error instanceof BriefingApiError && error.code === 'SPEECH_UNAVAILABLE'
+              ? '瀏覽器 WebGPU／WASM 語音引擎無法初始化，且目前執行環境未啟用後端 CPU 語音備援。請確認瀏覽器支援 WebAssembly、首次使用可連線下載模型，或改用本機開發版（npm run local:start）取得後端 CPU 備援。'
+              : 'Kokoro-82M 語音產生失敗，請稍後再試。',
         }))
         return
       } finally {

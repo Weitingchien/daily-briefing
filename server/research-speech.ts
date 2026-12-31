@@ -38,6 +38,7 @@ export type KokoroVoice = typeof kokoroVoices[number]
 
 export type ResearchSpeechResult =
   | { kind: 'ok'; audio: Uint8Array; contentType: 'audio/wav' }
+  | { kind: 'unavailable'; reason: string }
   | { kind: 'failed'; reason: string }
 
 export interface KokoroSpeechEngine {
@@ -95,6 +96,16 @@ async function defaultLoadKokoroEngine(config: {
     dtype: config.dtype,
     device: 'cpu',
   })
+}
+
+function isKokoroUnavailableError(error: unknown): boolean {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+      return true
+    }
+  }
+  return error instanceof Error && /Cannot find (?:package|module) ['"]kokoro-js['"]/.test(error.message)
 }
 
 function toWavBytes(raw: Uint8Array | ArrayBuffer): Uint8Array {
@@ -192,7 +203,10 @@ export function createResearchSpeechSynthesizer(
         return wavBytes
       })
       return { kind: 'ok', audio, contentType: 'audio/wav' }
-    } catch {
+    } catch (error) {
+      if (isKokoroUnavailableError(error)) {
+        return { kind: 'unavailable', reason: '目前執行環境未安裝後端 Kokoro-82M 語音備援套件。' }
+      }
       return { kind: 'failed', reason: 'Kokoro-82M 語音合成失敗。' }
     }
   }

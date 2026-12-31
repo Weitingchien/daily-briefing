@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { EventEmitter } from 'node:events'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { inspect } from 'node:util'
 
@@ -9,7 +10,7 @@ import { startLocalStack, validateLocalDatabase } from './local-start.ts'
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn(), spawn: vi.fn() }))
 vi.mock('node:fs', () => ({
-  existsSync: (path: string) => path === 'node_modules/vite/bin/vite.js',
+  existsSync: vi.fn((path: string) => path === 'node_modules/vite/bin/vite.js'),
   readFileSync: vi.fn(),
 }))
 vi.mock('node:net', () => ({ createServer: vi.fn() }))
@@ -78,6 +79,7 @@ describe('local launcher startup', () => {
 
   beforeEach(() => {
     vi.resetAllMocks()
+    vi.mocked(existsSync).mockImplementation((filePath) => filePath === 'node_modules/vite/bin/vite.js')
     vi.spyOn(console, 'log').mockImplementation(() => {})
     vi.mocked(createServer).mockImplementation(() => {
       const listener = Object.assign(new EventEmitter(), {
@@ -194,5 +196,85 @@ describe('local launcher startup', () => {
     }
     for (const child of children.slice(2)) expect(child.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM')
     expect(process.listeners('SIGINT')).toEqual(previousListeners)
+  })
+
+  it('forwards whitelisted reader AI and TTS env vars from .env to API only with shell override precedence', async () => {
+    vi.mocked(existsSync).mockImplementation((filePath) => (
+      filePath === 'node_modules/vite/bin/vite.js' || filePath === '.env'
+    ))
+    vi.mocked(readFileSync).mockReturnValue([
+      `POSTGRES_PASSWORD='${password}'`,
+      `DATABASE_URL=${databaseUrl}`,
+      'BRIEFING_INGEST_TOKEN=dotenv-ingest-token-fixture-0123456789',
+      'DAILY_BRIEFING_TUNNEL_PROFILE=test-profile',
+      'DAILY_BRIEFING_TUNNEL_CLIENT=test-tunnel-client',
+      'DAILY_BRIEFING_TUNNEL_HEALTH_PORT=8085',
+      'BRIEFING_TRANSLATE_BIN=/opt/agy/bin/agy',
+      'BRIEFING_TRANSLATE_MODEL=dotenv-translate-model',
+      'BRIEFING_TRANSLATE_EFFORT=medium',
+      'BRIEFING_QA_MODEL=dotenv-qa-model',
+      'BRIEFING_TTS_VOICE=bf_emma',
+      'BRIEFING_TTS_DTYPE=fp32',
+      'BRIEFING_TTS_MODEL=custom/Kokoro-ONNX',
+      'UNRELATED_DOTENV_SECRET=must-not-leak',
+    ].join('\n'))
+
+    const children: ReturnType<typeof spawn>[] = []
+    vi.mocked(spawn).mockImplementation(() => {
+      const child = makeChild(children.length < 2 ? 0 : null)
+      children.push(child)
+      return child
+    })
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/readyz')) return new Response('ready\n')
+      return url.endsWith('/mcp')
+        ? new Response(null, { status: 405, headers: { Allow: 'POST, OPTIONS' } })
+        : Response.json({ status: 'ok', database: 'ok' })
+    }))
+
+    const previousListeners = process.listeners('SIGINT')
+    vi.mocked(console.log).mockImplementation((message: string) => {
+      if (!message.includes('services are ready')) return
+      const stop = process.listeners('SIGINT').find((listener) => !previousListeners.includes(listener))
+      queueMicrotask(() => stop?.('SIGINT'))
+    })
+
+    await startLocalStack({
+      DOCKER_HOST: 'unix:///var/run/docker.sock',
+      BRIEFING_TRANSLATE_MODEL: 'shell-override-model',
+    })
+
+    const apiCall = vi.mocked(spawn).mock.calls[2]
+    const mcpCall = vi.mocked(spawn).mock.calls[3]
+    const viteCall = vi.mocked(spawn).mock.calls[4]
+    const tunnelCall = vi.mocked(spawn).mock.calls[5]
+
+    expect(apiCall?.[1]).toEqual(['server/index.ts'])
+    expect(apiCall?.[2]?.env).toMatchObject({
+      BRIEFING_TRANSLATE_BIN: '/opt/agy/bin/agy',
+      BRIEFING_TRANSLATE_MODEL: 'shell-override-model',
+      BRIEFING_TRANSLATE_EFFORT: 'medium',
+      BRIEFING_QA_MODEL: 'dotenv-qa-model',
+      BRIEFING_TTS_VOICE: 'bf_emma',
+      BRIEFING_TTS_DTYPE: 'fp32',
+      BRIEFING_TTS_MODEL: 'custom/Kokoro-ONNX',
+    })
+    expect(apiCall?.[2]?.env).not.toHaveProperty('POSTGRES_PASSWORD')
+    expect(apiCall?.[2]?.env).not.toHaveProperty('UNRELATED_DOTENV_SECRET')
+
+    for (const call of [mcpCall, viteCall, tunnelCall]) {
+      expect(call?.[2]?.env).not.toHaveProperty('POSTGRES_PASSWORD')
+      expect(call?.[2]?.env).not.toHaveProperty('DATABASE_URL')
+      expect(call?.[2]?.env).not.toHaveProperty('UNRELATED_DOTENV_SECRET')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_TRANSLATE_BIN')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_TRANSLATE_EFFORT')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_QA_MODEL')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_TTS_VOICE')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_TTS_DTYPE')
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_TTS_MODEL')
+    }
+    for (const call of [viteCall, tunnelCall]) {
+      expect(call?.[2]?.env).not.toHaveProperty('BRIEFING_INGEST_TOKEN')
+    }
   })
 })

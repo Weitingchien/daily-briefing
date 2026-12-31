@@ -391,7 +391,7 @@ export function createResearchQuoteTranslator(
     })
 
     if (result.spawnErrorCode === 'ENOENT') {
-      return { kind: 'unavailable', reason: '找不到 agy CLI，請確認已在 WSL 安裝並登入 Antigravity CLI。' }
+      return { kind: 'unavailable', reason: '找不到 agy CLI，請確認已於本機安裝並登入 Antigravity CLI（Windows 亦支援透過 WSL 安裝）。' }
     }
     if (result.timedOut) {
       return { kind: 'timeout', reason: '翻譯請求逾時，請稍後再試。' }

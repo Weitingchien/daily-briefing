@@ -1,5 +1,7 @@
 # Briefing 寫入 API
 
+> **歷史設計紀錄**：本文件為早期開發階段（001–008）的規格紀錄，僅供了解開發脈絡參考。現行系統架構、API、MCP 工具與操作契約請以 [技術參考](../reference.md) 為準。
+
 ## 目標
 
 建立本機、具驗證與授權的寫入 endpoint，讓後續 ChatGPT 排程整合能把結構化 `Edition` 保存到 PostgreSQL。通過驗證的內容直接成為 published edition。

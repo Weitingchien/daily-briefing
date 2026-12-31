@@ -2297,6 +2297,30 @@ describe('Daily Briefing API with PostgreSQL', () => {
       body: JSON.stringify({ text: 'Pure RL gives rise to reasoning.' }),
     })
     expect(missing.response.status).toBe(404)
+
+    currentSynthesizeSpeech = async () => ({
+      kind: 'unavailable',
+      reason: 'kokoro-js missing',
+    })
+    const unavailable = await requestJson(speechPath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Pure RL gives rise to reasoning.' }),
+    })
+    expect(unavailable.response.status).toBe(503)
+    expect(unavailable.body).toMatchObject({ error: { code: 'SPEECH_UNAVAILABLE' } })
+
+    currentSynthesizeSpeech = async () => ({
+      kind: 'failed',
+      reason: 'inference error',
+    })
+    const failed = await requestJson(speechPath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: 'Pure RL gives rise to reasoning.' }),
+    })
+    expect(failed.response.status).toBe(502)
+    expect(failed.body).toMatchObject({ error: { code: 'SPEECH_FAILED' } })
   })
 
   it('persists multi-turn research Q&A sessions, supports model and effort levels, and resets cleanly', async () => {

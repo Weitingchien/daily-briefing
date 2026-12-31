@@ -57,7 +57,7 @@ const tunnelHealthLabels = {
   ready: 'Secure MCP Tunnel 已就緒',
   not_ready: 'Secure MCP Tunnel 尚未就緒',
   unavailable: '無法連到 Secure MCP Tunnel',
-  not_configured: '未偵測到 Secure MCP Tunnel',
+  not_configured: '未使用 Secure MCP Tunnel（僅雲端 ChatGPT 排程需要）',
 }
 
 async function loadRuns(signal: AbortSignal) {
@@ -137,7 +137,7 @@ function TodayStatus({ runs, preferences }: {
       ) : timing === 'due' ? (
         <>
           <p className="status-highlight">尚未收到排程回報</p>
-          <p>可在 ChatGPT 查詢觸發情況，或重新整理以取得最新紀錄。</p>
+          <p>可在排程介面（Antigravity Automation 或 ChatGPT 已排程）查詢觸發情況，或重新整理以取得最新紀錄。</p>
         </>
       ) : <p>無法確認本機排程的日期與時間。</p>}
     </>

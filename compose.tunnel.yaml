@@ -9,7 +9,7 @@ services:
       mcp:
         condition: service_healthy
     environment:
-      CONTROL_PLANE_TUNNEL_ID: ${LOCAL_TUNNEL_ID:?Set LOCAL_TUNNEL_ID in .env.local}
+      CONTROL_PLANE_TUNNEL_ID: ${LOCAL_TUNNEL_ID:?Set LOCAL_TUNNEL_ID in .env.docker}
       MCP_SERVER_URL: http://127.0.0.1:8787/mcp
       HEALTH_LISTEN_ADDR: 127.0.0.1:8082
     command: ["--control-plane.api-key=file:/run/secrets/tunnel_runtime_key"]
@@ -23,4 +23,4 @@ services:
 
 secrets:
   tunnel_runtime_key:
-    file: ${LOCAL_TUNNEL_RUNTIME_KEY_FILE:?Set LOCAL_TUNNEL_RUNTIME_KEY_FILE in .env.local}
+    file: ${LOCAL_TUNNEL_RUNTIME_KEY_FILE:?Set LOCAL_TUNNEL_RUNTIME_KEY_FILE in .env.docker}
